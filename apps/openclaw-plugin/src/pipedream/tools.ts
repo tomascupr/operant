@@ -1,12 +1,17 @@
 import { jsonResult } from "openclaw/plugin-sdk/core";
 import { Type } from "typebox";
-import type { OperantClient, PolicyDecision } from "../operant-client.js";
+import { sendApprovalCards, type ApprovalDependencies } from "../approvals.js";
+import type { ApprovalOrigin, OperantClient, PolicyDecision } from "../operant-client.js";
 import type { PipedreamClient, PipedreamToolCallResult, PipedreamToolListing } from "./client.js";
 
 export interface PipedreamToolDependencies {
   pipedreamClient: PipedreamClient;
   operantClient: OperantClient;
   principalId: string | null;
+}
+
+export interface RunActionDependencies extends PipedreamToolDependencies, Pick<ApprovalDependencies, "send" | "log"> {
+  origin?: ApprovalOrigin;
 }
 
 export function deriveAppAction(toolName: string): { app: string; action: string } {
@@ -163,7 +168,36 @@ function wrapPipedreamResult(result: PipedreamToolCallResult) {
   return { content, details: result };
 }
 
-export function createPipedreamRunActionTool(deps: PipedreamToolDependencies) {
+async function requestApproval(
+  deps: RunActionDependencies,
+  principalId: string,
+  toolName: string,
+  args: Record<string, unknown>,
+) {
+  const request = { principalId, toolName, ...deriveAppAction(toolName), args, origin: deps.origin };
+  const ticket = await deps.operantClient.requestApproval(request).catch(() => null);
+  if (!ticket) return { error: "approval_request_failed", toolName, message: "The action did not run and no approval was requested." };
+  if (ticket.status === "no_approval_rule") {
+    return {
+      error: "no_approval_rule",
+      toolName,
+      message: `The action did not run. It needs approval, but no enabled approval rule names an approver for ${ticket.action} on ${ticket.resource}. An Operant admin can add one.`,
+    };
+  }
+  const askedInSlack = ticket.duplicate ? [] : await sendApprovalCards(deps, ticket, request);
+  return {
+    status: "approval_pending",
+    toolName,
+    approvalId: ticket.approvalId,
+    alreadyRequested: ticket.duplicate,
+    approvers: [...ticket.approverSlackUserIds, ...ticket.approverTeamsUserIds],
+    askedInSlack,
+    expiresAt: ticket.expiresAt,
+    message: "The action has not run. Operant runs it once if approved and reports the result in this chat. Approvers who were not asked in Slack decide in the Operant dashboard. Do not call this tool again for the same action.",
+  };
+}
+
+export function createPipedreamRunActionTool(deps: RunActionDependencies) {
   return {
     name: "pipedream_run_action",
     label: "Run Pipedream Action",
@@ -180,12 +214,12 @@ export function createPipedreamRunActionTool(deps: PipedreamToolDependencies) {
       if (decision.effect === "deny") {
         return jsonResult({ error: "policy_denied", toolName, reasons: decision.reasons });
       }
-      if (decision.effect === "approval_required") {
-        return jsonResult({ status: "approval_required", toolName, reasons: decision.reasons });
-      }
       const args = params.args && typeof params.args === "object" && !Array.isArray(params.args)
         ? (params.args as Record<string, unknown>)
         : undefined;
+      if (decision.effect === "approval_required") {
+        return jsonResult(await requestApproval(deps, deps.principalId, toolName, args ?? {}));
+      }
       const result = await deps.pipedreamClient.callTool(deps.principalId, toolName, args, app);
       return wrapPipedreamResult(result);
     },

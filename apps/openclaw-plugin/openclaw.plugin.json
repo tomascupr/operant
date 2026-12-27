@@ -3,7 +3,7 @@
   "name": "Operant",
   "description": "Operant control-plane bridge: per-user policy, RBAC, and integration credentials for OpenClaw tools.",
   "activation": {
-    "onStartup": false
+    "onStartup": true
   },
   "contracts": {
     "tools": [

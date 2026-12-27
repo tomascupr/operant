@@ -142,7 +142,7 @@ Teams. Here is where Operant sits.
 | App marketplace | Pipedream catalog search and curated local app cards |
 | Per-user OAuth | Pipedream Connect accounts keyed by each chat user (Slack member ID or Teams AAD ID) |
 | App/action policy | `pipedream:<app>` tool rules and role/user scopes |
-| Approvals | Named approvers, minimum approvals, dashboard decisions |
+| Approvals | Named approvers, minimum approvals, decisions in Slack or the dashboard |
 | Audit and usage | Postgres audit log, sessions/jobs, per-user token and cost rows |
 | Memory and skills | Dashboard Knowledge view, team/private isolation, RBAC-gated, audit-attested |
 | Scheduled workflows | Dashboard Workflows view, governed cron/interval runs materialized into OpenClaw cron, RBAC-gated, audit-attested |

@@ -27,7 +27,11 @@ npm — distribution is through the Operant gateway image.
 - **`pipedream_run_action`** — `{ toolName: string, args?: object }`. Runs the
   Pipedream tool under the Slack user's identity. Returns:
   - `{ error: "policy_denied", ... }` if Operant denies.
-  - `{ status: "approval_required", ... }` if policy needs approval.
+  - `{ status: "approval_pending", approvalId, approvers, askedInSlack, ... }` if
+    policy needs approval. The plugin runs the action once it is approved and posts
+    the result in the same chat.
+  - `{ error: "no_approval_rule", ... }` if policy needs approval but no rule names
+    an approver.
   - The Pipedream response (often a connect-link URL the user clicks once to
     OAuth their account) otherwise.
 

@@ -213,6 +213,26 @@ To gate or approve Pipedream tools per user/role, use the existing Operant
 `*`). Explicit deny beats approval_required beats allow, same as for any other
 tool.
 
+When an action needs approval:
+
+1. Add an approval rule that covers it. Connected-app actions are named
+   `pipedream:<app>:<action>` and the resource is the app, so `pipedream:*` on `*`
+   covers all of them and `pipedream:gmail:*` covers Gmail. The default
+   `risky-actions` rule covers only `exec:*`. Without a matching rule the action
+   does not run, and the agent says so.
+2. Operant saves the exact action and sends each Slack approver a direct message
+   with **Approve** and **Deny**. Slack approvers must also be on the DM
+   allowlist, because OpenClaw ignores clicks from anyone else. They, and Teams
+   approvers, can always decide under **Approvals** in the dashboard. Approvers
+   need a role with `approval:decide`.
+3. Once approved, Operant runs the action once with the requester's connected
+   account and posts the result where they asked. It checks policy again first,
+   so an action denied in the meantime does not run.
+
+Requests expire after 24 hours. If the gateway stops in the middle of a run,
+Operant reports the action as unconfirmed after 5 minutes and never retries it:
+check the app before asking again.
+
 ## Slack App
 
 Start with [deploy/slack/manifest.yaml](../deploy/slack/manifest.yaml), then

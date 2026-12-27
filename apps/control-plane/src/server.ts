@@ -4,7 +4,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { z, ZodError } from "zod";
-import { decideApproval } from "./approvals.js";
+import { APPROVAL_COLUMNS, claimApproval, completeApproval, createApproval, decideApproval } from "./approvals.js";
 import { audit, type Queryable } from "./audit.js";
 import { createSessionToken, hashSessionToken, readBearerToken } from "./auth.js";
 import { createRateLimiter } from "./rate-limit.js";
@@ -43,6 +43,7 @@ import {
   memoryEntryWriteSchema,
   memorySearchSchema,
   metadataRecordSchema,
+  pluginApprovalRequestSchema,
   pluginMemorySearchSchema,
   pluginMemoryWriteSchema,
   pluginPolicyCheckRequestSchema,
@@ -2378,52 +2379,144 @@ async function handleCreateApproval(context: RouteContext): Promise<void> {
     resource: policyIdentifierSchema,
     payload: metadataRecordSchema.default({}),
   }).parse(await readJson(req));
-  const client = await state.pool.connect();
-  try {
-    await client.query("BEGIN");
-    const policy = await loadPolicy(client, workspace.id);
-    const approvalRequirement = summarizeApprovalRequirement({ action: body.action, resource: body.resource }, policy);
-    if (approvalRequirement.matchedPolicyCount < 1 || (approvalRequirement.approverSlackUserIds.length + approvalRequirement.approverTeamsUserIds.length) < 1) {
-      await audit(client, {
-        companyId: workspace.company_id,
-        workspaceId: workspace.id,
-        actorUserId: allowed.actorUserId,
-        eventType: "approval.request_denied",
-        resourceType: "approval",
-        outcome: "deny",
-        metadata: { action: body.action, resource: body.resource, approvalRequirement },
-      });
-      await client.query("COMMIT");
-      sendJson(res, 409, { error: "No enabled approval policy matched this request", approvalRequirement });
-      return;
-    }
-    const payload = {
-      ...redactRecordForPersistence(body.payload),
-      operantApproval: approvalRequirement,
-    };
-    const result = await client.query(
-      `INSERT INTO approvals (workspace_id, requested_by_user_id, action, resource, payload)
-       VALUES ($1, $2, $3, $4, $5)
-       RETURNING id, workspace_id, requested_by_user_id, status, action, resource, payload, decided_by_user_id, decided_at, created_at`,
-      [workspace.id, allowed.actorUserId, body.action, body.resource, payload],
-    );
-    await audit(client, {
+  const requirement = summarizeApprovalRequirement(body, await loadPolicy(state.pool, workspace.id));
+  const created = await createApproval(state.pool, {
+    workspace,
+    actor: { actorUserId: allowed.actorUserId },
+    ...body,
+    requirement,
+  });
+  if (!created) {
+    sendJson(res, 409, { error: "No enabled approval policy matched this request", approvalRequirement: requirement });
+    return;
+  }
+  sendJson(res, 201, created.approval);
+}
+
+async function handlePluginApprovalRequest({ req, res, state }: RouteContext): Promise<void> {
+  if (!isAuthorizedInternalRequest(req)) {
+    sendJson(res, 401, { error: "Unauthorized" });
+    return;
+  }
+  const input = pluginApprovalRequestSchema.parse(await readJson(req));
+  const workspace = await getWorkspace(state.pool);
+  const principal = resolvePluginPrincipal(input.principalId);
+  const user = principal ? await findChatUser(state.pool, workspace.company_id, principal) : null;
+  const action = `pipedream:${input.app}:${input.action}`;
+  const policy = await loadPolicy(state.pool, workspace.id);
+  const requirement = summarizeApprovalRequirement({ action, resource: input.app }, policy);
+  const created = await createApproval(state.pool, {
+    workspace,
+    actor: { actorUserId: user?.id ?? null, ...principalAuditIds(principal) },
+    action,
+    resource: input.app,
+    payload: { toolName: input.toolName, principalId: input.principalId, args: input.args },
+    requirement,
+    execution: { request: input, masterKey: state.masterKey },
+  });
+  if (!created) {
+    sendJson(res, 200, { status: "no_approval_rule", action, resource: input.app });
+    return;
+  }
+  sendJson(res, 200, {
+    status: "pending",
+    approvalId: created.approval.id,
+    duplicate: created.duplicate,
+    expiresAt: created.approval.expires_at,
+    preview: created.approval.payload.args,
+    approverSlackUserIds: requirement.approverSlackUserIds,
+    approverTeamsUserIds: requirement.approverTeamsUserIds,
+    minApprovals: requirement.minApprovals,
+    // OpenClaw drops button clicks from anyone outside the DM allowlist, so only these
+    // approvers can use a card. The rest decide in the dashboard.
+    cardSlackUserIds: requirement.approverSlackUserIds.filter((id) => policy.allowedDmUserIds.includes(id)),
+  });
+}
+
+async function handlePluginApprovalDecision({ req, res, state }: RouteContext): Promise<void> {
+  if (!isAuthorizedInternalRequest(req)) {
+    sendJson(res, 401, { error: "Unauthorized" });
+    return;
+  }
+  const input = z.object({
+    approvalId: z.uuid(),
+    status: approvalDecisionStatusSchema,
+    slackUserId: slackIdSchema,
+  }).parse(await readJson(req));
+  const workspace = await getWorkspace(state.pool);
+  const user = await findChatUser(state.pool, workspace.company_id, { platform: "slack", principalId: input.slackUserId });
+  const requested = { action: "approval:decide", resource: "approval" };
+  if (!user || !(await userHasPermission(state.pool, user.id, workspace.id, requested))) {
+    await audit(state.pool, {
       companyId: workspace.company_id,
       workspaceId: workspace.id,
-      actorUserId: allowed.actorUserId,
-      eventType: "approval.requested",
+      actorUserId: user?.id,
+      actorSlackUserId: input.slackUserId,
+      eventType: "rbac.denied",
       resourceType: "approval",
-      resourceId: result.rows[0].id,
-      metadata: { action: body.action, resource: body.resource, approvalRequirement },
+      resourceId: input.approvalId,
+      outcome: "deny",
+      metadata: { action: requested.action, source: "slack" },
     });
-    await client.query("COMMIT");
-    sendJson(res, 201, result.rows[0]);
-  } catch (error) {
-    await client.query("ROLLBACK").catch(() => {});
-    throw error;
-  } finally {
-    client.release();
+    sendJson(res, 200, { ok: false, error: "Your Operant role cannot decide approvals" });
+    return;
   }
+  const result = await decideApproval(state.pool, {
+    workspace,
+    approvalId: input.approvalId,
+    status: input.status,
+    actor: {
+      userId: user.id,
+      slackUserId: input.slackUserId,
+      teamsAadUserId: user.teams_aad_user_id,
+      principals: principalTags(actorChatPrincipals(input.slackUserId, user.teams_aad_user_id), "slack"),
+    },
+  });
+  sendJson(res, 200, { ok: result.statusCode === 200, ...result.body });
+}
+
+async function handlePluginApprovalClaim({ req, res, state }: RouteContext): Promise<void> {
+  if (!isAuthorizedInternalRequest(req)) {
+    sendJson(res, 401, { error: "Unauthorized" });
+    return;
+  }
+  const workspace = await getWorkspace(state.pool);
+  const claim = await claimApproval(state.pool, {
+    workspace,
+    masterKey: state.masterKey,
+    // Approval does not outlive access: a tool denied since the request must not run.
+    isDeniedByPolicy: async (request) => {
+      const principal = resolvePluginPrincipal(request.principalId);
+      const { toolPolicies, roleNames } = await loadPrincipalToolContext(state.pool, workspace, principal);
+      return evaluateToolOnly(
+        { tool: `pipedream:${request.app}`, action: request.action, ...principalToolPolicyInput(principal, roleNames) },
+        { toolPolicies },
+      ).effect === "deny";
+    },
+  });
+  sendJson(res, 200, { claim });
+}
+
+async function handlePluginApprovalComplete({ req, res, state }: RouteContext): Promise<void> {
+  if (!isAuthorizedInternalRequest(req)) {
+    sendJson(res, 401, { error: "Unauthorized" });
+    return;
+  }
+  const input = z.object({
+    approvalId: z.uuid(),
+    outcome: z.enum(["succeeded", "failed", "unconfirmed"]),
+  }).parse(await readJson(req));
+  const recorded = await completeApproval(state.pool, { workspace: await getWorkspace(state.pool), ...input });
+  sendJson(res, 200, { recorded });
+}
+
+async function findChatUser(db: Queryable, companyId: string, principal: ChatPrincipal): Promise<{ id: string; teams_aad_user_id: string | null } | null> {
+  const column = principal.platform === "slack" ? "slack_user_id" : "teams_aad_user_id";
+  const result = await db.query(
+    `SELECT id, teams_aad_user_id FROM users WHERE company_id = $1 AND ${column} = $2 LIMIT 1`,
+    [companyId, principal.principalId],
+  );
+  return result.rows[0] ?? null;
 }
 
 async function listRoleCatalog(pool: Database, companyId: string) {
@@ -3869,7 +3962,7 @@ const listDefinitions: Record<string, { permission: { action: string; resource: 
   },
   approvals: {
     permission: { action: "approval:read", resource: "approval" },
-    query: `SELECT id, workspace_id, requested_by_user_id, status, action, resource, payload, decided_by_user_id, decided_at, created_at
+    query: `SELECT ${APPROVAL_COLUMNS}
             FROM approvals
             WHERE workspace_id = $1
             ORDER BY created_at DESC
@@ -3949,7 +4042,7 @@ function scopedListQuery(
   }
   if (table === "approvals") {
     return {
-      query: `SELECT id, workspace_id, requested_by_user_id, status, action, resource, payload, decided_by_user_id, decided_at, created_at
+      query: `SELECT ${APPROVAL_COLUMNS}
               FROM approvals
               WHERE workspace_id = $1
                 AND (
@@ -4274,6 +4367,10 @@ async function route(context: RouteContext): Promise<void> {
   if (req.method === "POST" && url.pathname === "/internal/openclaw/events") return handleOpenClawEvent(context);
   if (req.method === "POST" && url.pathname === "/internal/plugin/user-context") return handlePluginUserContext(context);
   if (req.method === "POST" && url.pathname === "/internal/plugin/policy-check") return handlePluginPolicyCheck(context);
+  if (req.method === "POST" && url.pathname === "/internal/plugin/approvals") return handlePluginApprovalRequest(context);
+  if (req.method === "POST" && url.pathname === "/internal/plugin/approvals/decision") return handlePluginApprovalDecision(context);
+  if (req.method === "POST" && url.pathname === "/internal/plugin/approvals/claim") return handlePluginApprovalClaim(context);
+  if (req.method === "POST" && url.pathname === "/internal/plugin/approvals/complete") return handlePluginApprovalComplete(context);
   if (req.method === "POST" && url.pathname === "/internal/plugin/pipedream/apps") return handlePluginPipedreamSearchApps(context);
   if (req.method === "POST" && url.pathname === "/internal/plugin/pipedream/connect-token") return handlePluginPipedreamConnectToken(context);
   if (req.method === "POST" && url.pathname === "/internal/plugin/pipedream/accounts") return handlePluginPipedreamAccounts(context);

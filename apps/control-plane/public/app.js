@@ -552,13 +552,26 @@ function renderApprovals(items) {
       ]),
       el("div", { className: "summary-row" }, [
         el("span", { textContent: "Approvers" }),
-        el("span", { className: "mono", textContent: (requirement.approverSlackUserIds ?? []).join(", ") || "—" }),
+        el("span", { className: "mono", textContent: [...(requirement.approverSlackUserIds ?? []), ...(requirement.approverTeamsUserIds ?? [])].join(", ") || "—" }),
       ]),
       el("div", { className: "summary-row" }, [
         el("span", { textContent: "Minimum approvals" }),
         statusPill(String(requirement.minApprovals ?? 1), "pending"),
       ]),
     ]);
+    if (item.payload?.principalId) {
+      row.append(el("div", { className: "summary-row" }, [
+        el("span", { textContent: "Runs as" }),
+        el("span", { className: "mono", textContent: item.payload.principalId }),
+      ]));
+    }
+    if (item.payload?.args) row.append(el("pre", { textContent: JSON.stringify(item.payload.args, null, 2) }));
+    if (item.status !== "pending" && item.execution_status) {
+      row.append(el("div", { className: "summary-row" }, [
+        el("span", { textContent: "Run" }),
+        statusPill(item.execution_status.replace("_", " "), { succeeded: "ok", queued: "pending", running: "pending" }[item.execution_status] ?? "bad"),
+      ]));
+    }
     if (item.status === "pending") {
       const actions = el("div", { className: "actions" });
       for (const decision of ["approved", "denied"]) {

@@ -220,6 +220,21 @@ export type PluginUserContextRequest = z.infer<typeof pluginUserContextRequestSc
 
 export const approvalDecisionStatusSchema = z.enum(["approved", "denied"]);
 
+export const pluginApprovalRequestSchema = z.object({
+  principalId: chatPrincipalIdSchema,
+  toolName: policyIdentifierSchema.max(120),
+  app: policyIdentifierSchema.max(120),
+  action: policyIdentifierSchema.max(120),
+  args: metadataRecordSchema.default({}),
+  origin: z.object({
+    channel: z.string().min(1).max(40),
+    to: z.string().min(1).max(256),
+    accountId: z.string().max(120).optional(),
+    threadId: z.string().max(120).optional(),
+    sessionKey: z.string().max(512).optional(),
+  }).optional(),
+});
+
 export const pluginPolicyCheckRequestSchema = z.object({
   principalId: chatPrincipalIdSchema.nullable(),
   tool: policyIdentifierSchema,

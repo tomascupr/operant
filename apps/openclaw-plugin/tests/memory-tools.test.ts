@@ -11,6 +11,10 @@ interface Captures {
 
 function stubClient(captures: Captures): OperantClient {
   return {
+    requestApproval: async () => ({ status: "no_approval_rule", action: "", resource: "" }),
+    decideApproval: async () => ({ ok: false }),
+    claimApproval: async () => ({ claim: null }),
+    completeApproval: async () => ({ recorded: true }),
     getUserContext: async () => ({ sessionKey: "k", workspaceId: "w", slackUserId: null, roles: [] }),
     checkPolicy: async () => ({ effect: "allow", reasons: [] }),
     searchPipedreamApps: async () => ({ apps: [] }),

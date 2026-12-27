@@ -31,6 +31,8 @@ test("the manifest declares every tool the plugin registers", () => {
   Object.assign(process.env, env);
   try {
     plugin.register({
+      registerService: () => {},
+      registerInteractiveHandler: () => {},
       registerTool: (tool: { name: string } | ((ctx: object) => { name: string })) => {
         registered.push(typeof tool === "function" ? tool({}).name : tool.name);
       },

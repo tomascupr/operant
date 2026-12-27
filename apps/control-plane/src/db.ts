@@ -43,3 +43,18 @@ export async function runMigrations(pool: Database): Promise<void> {
     }
   }
 }
+
+export async function withTransaction<T>(pool: Database, run: (client: Pick<Database, "query">) => Promise<T>): Promise<T> {
+  const client = await pool.connect();
+  try {
+    await client.query("BEGIN");
+    const result = await run(client);
+    await client.query("COMMIT");
+    return result;
+  } catch (error) {
+    await client.query("ROLLBACK").catch(() => {});
+    throw error;
+  } finally {
+    client.release();
+  }
+}

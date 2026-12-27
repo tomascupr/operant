@@ -444,6 +444,63 @@ function assertAuditEventTypes(auditLog, expectedTypes, options = {}) {
   }
 }
 
+async function runApprovalExecutionSmoke(baseUrl, internalToken, { adminToken, requesterId, approverId, suffix, runSql }) {
+  const plugin = (route, body) => request(baseUrl, `/internal/plugin/approvals${route}`, { method: "POST", internalToken, body });
+  const claim = async () => (await plugin("/claim", {})).claim;
+  const ask = (note) => plugin("", {
+    principalId: requesterId,
+    toolName: "gmail-send-email",
+    app: "gmail",
+    action: "send-email",
+    args: { note, apiToken: `raw-value-${suffix}` },
+    origin: { channel: "slack", to: "channel:C1", threadId: "1.2" },
+  });
+  const decide = (approvalId, status, slackUserId = approverId) => plugin("/decision", { approvalId, status, slackUserId });
+  const listed = async (id) => (await request(baseUrl, "/api/approvals", { token: adminToken })).items.find((item) => item.id === id);
+
+  await request(baseUrl, "/internal/plugin/approvals/claim", { method: "POST", internalToken: `${internalToken}-wrong`, body: {}, expectStatus: 401 });
+  const first = await ask("first");
+  if (first.status !== "pending" || first.duplicate || first.cardSlackUserIds.join() !== approverId) fail(`Agent approval request was not routed to its approver: ${JSON.stringify(first)}`);
+  const repeat = await ask("first");
+  if (!repeat.duplicate || repeat.approvalId !== first.approvalId) fail("Repeating an identical agent request opened a second approval");
+  if (await claim()) fail("A pending approval was handed out to run");
+  if ((await decide(first.approvalId, "approved", requesterId)).ok) fail("The requester approved their own action without being an approver");
+  if (JSON.stringify(await listed(first.approvalId)).includes(`raw-value-${suffix}`)) fail("Approval list exposed an unredacted argument");
+  const approved = await decide(first.approvalId, "approved");
+  if (!approved.ok || approved.status !== "approved") fail("The named approver could not approve from Slack");
+  if ((await decide(first.approvalId, "denied")).ok) fail("A settled approval was decided twice");
+
+  const claims = (await Promise.all([claim(), claim(), claim()])).filter(Boolean);
+  if (claims.length !== 1 || claims[0].outcome !== "run") fail(`Concurrent claims handed the action out ${claims.length} times`);
+  if (claims[0].request.args.apiToken !== `raw-value-${suffix}` || claims[0].request.origin.threadId !== "1.2") fail("The claimed action differed from the one requested");
+  if (!(await plugin("/complete", { approvalId: first.approvalId, outcome: "succeeded" })).recorded) fail("Completion was not recorded");
+  if ((await plugin("/complete", { approvalId: first.approvalId, outcome: "failed" })).recorded) fail("Completion was recorded twice");
+  if ((await listed(first.approvalId)).execution_status !== "succeeded") fail("Dashboard list did not show the run outcome");
+
+  const denied = await ask("denied");
+  await decide(denied.approvalId, "denied");
+  if ((await claim())?.outcome !== "denied" || (await claim())) fail("A denial was not reported exactly once");
+
+  if (!runSql) return;
+  const crashed = await ask("crashed");
+  await decide(crashed.approvalId, "approved");
+  await claim();
+  await runSql(`UPDATE approvals SET claimed_at = now() - interval '1 hour' WHERE id = '${crashed.approvalId}'`);
+  if ((await claim())?.outcome !== "unconfirmed" || (await claim())) fail("A crashed run was not reported once as unconfirmed");
+
+  const stale = await ask("stale");
+  await runSql(`UPDATE approvals SET expires_at = now() - interval '1 minute' WHERE id = '${stale.approvalId}'`);
+  if ((await decide(stale.approvalId, "approved")).ok) fail("An expired approval was approved");
+  if ((await claim())?.outcome !== "expired") fail("An expired approval was not reported");
+
+  const revoked = await ask("revoked");
+  await decide(revoked.approvalId, "approved");
+  await runSql("INSERT INTO tool_policies (workspace_id, tool, action, effect) SELECT id, 'pipedream:gmail', 'send-email', 'deny' FROM workspaces");
+  const refused = await claim();
+  await runSql("DELETE FROM tool_policies WHERE tool = 'pipedream:gmail'");
+  if (refused?.outcome !== "policy_denied") fail("An action denied after approval was still handed out to run");
+}
+
 async function runSmoke(baseUrl, internalToken, options = {}) {
   const suffix = randomBytes(4).toString("hex").toUpperCase();
   const ownerSlackUserId = process.env.OPERANT_SMOKE_OWNER_SLACK_ID || `UOWNER${suffix}`;
@@ -1158,6 +1215,13 @@ async function runSmoke(baseUrl, internalToken, options = {}) {
         { tool: "exec", action: "*", effect: "approval_required" },
       ],
       approvalPolicies: [{
+        name: "Smoke connected app approvals",
+        actionPattern: "pipedream:*",
+        resourcePattern: "*",
+        approverSlackUserIds: [adminSlackUserId],
+        minApprovals: 1,
+        enabled: true,
+      }, {
         name: "Smoke risky action approvals",
         actionPattern: "exec:*",
         resourcePattern: "*",
@@ -1368,6 +1432,11 @@ async function runSmoke(baseUrl, internalToken, options = {}) {
   });
   if (finalApproval.status !== "approved" || finalApproval.approvalDecision?.approvalsReceived !== 2 || finalApproval.approvalDecision?.minApprovals !== 2) {
     fail("Second configured approver should approve once minApprovals is met");
+  }
+  if (internalToken) {
+    await runApprovalExecutionSmoke(baseUrl, internalToken, {
+      adminToken, requesterId: memberSlackUserId, approverId: adminSlackUserId, suffix, runSql: options.runSql,
+    });
   }
   const ownerOnlyApproval = await request(baseUrl, "/api/approvals", {
     method: "POST",

@@ -76,7 +76,54 @@ export interface MemorySearchInput {
   limit?: number;
 }
 
+export interface ApprovalOrigin {
+  channel: string;
+  to: string;
+  accountId?: string;
+  threadId?: string;
+  sessionKey?: string;
+}
+
+export interface ApprovalRequest {
+  principalId: string;
+  toolName: string;
+  app: string;
+  action: string;
+  args: Record<string, unknown>;
+  origin?: ApprovalOrigin;
+}
+
+export interface ApprovalTicket {
+  status: "pending";
+  approvalId: string;
+  duplicate: boolean;
+  expiresAt: string;
+  preview: unknown;
+  approverSlackUserIds: string[];
+  approverTeamsUserIds: string[];
+  minApprovals: number;
+  cardSlackUserIds: string[];
+}
+
+export interface ApprovalDecisionResult {
+  ok: boolean;
+  error?: string;
+  status?: "pending" | "approved" | "denied";
+  action?: string;
+  approvalDecision?: { approvalsReceived: number; minApprovals: number };
+}
+
+export interface ClaimedApproval {
+  approvalId: string;
+  outcome: "run" | "denied" | "expired" | "policy_denied" | "unconfirmed";
+  request: ApprovalRequest;
+}
+
 export interface OperantClient {
+  requestApproval(input: ApprovalRequest): Promise<ApprovalTicket | { status: "no_approval_rule"; action: string; resource: string }>;
+  decideApproval(input: { approvalId: string; status: "approved" | "denied"; slackUserId: string }): Promise<ApprovalDecisionResult>;
+  claimApproval(): Promise<{ claim: ClaimedApproval | null }>;
+  completeApproval(input: { approvalId: string; outcome: "succeeded" | "failed" | "unconfirmed" }): Promise<{ recorded: boolean }>;
   getUserContext(sessionKey: string): Promise<PluginUserContext>;
   checkPolicy(input: PolicyCheckInput): Promise<PolicyDecision>;
   searchPipedreamApps(input: { q?: string; limit?: number }): Promise<{ apps: PipedreamAppSummary[]; pageInfo?: Record<string, unknown> | null }>;
@@ -121,6 +168,18 @@ export function createOperantClient({ baseUrl, token, fetchImpl = fetch }: Opera
     return (await response.json()) as T;
   }
   return {
+    requestApproval(input) {
+      return post("/internal/plugin/approvals", input);
+    },
+    decideApproval(input) {
+      return post("/internal/plugin/approvals/decision", input);
+    },
+    claimApproval() {
+      return post("/internal/plugin/approvals/claim", {});
+    },
+    completeApproval(input) {
+      return post("/internal/plugin/approvals/complete", input);
+    },
     getUserContext(sessionKey) {
       return post<PluginUserContext>("/internal/plugin/user-context", { sessionKey });
     },

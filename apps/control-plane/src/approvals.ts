@@ -1,5 +1,23 @@
-import { audit } from "./audit.js";
-import type { Database } from "./db.js";
+import { createHmac } from "node:crypto";
+import { audit, type Queryable } from "./audit.js";
+import { withTransaction, type Database } from "./db.js";
+import type { summarizeApprovalRequirement } from "./policy.js";
+import { redactRecordForPersistence } from "./redaction.js";
+import { decryptSecret, encryptSecret } from "./secrets.js";
+
+type Workspace = { id: string; company_id: string };
+type AuditActor = { actorUserId?: string | null; actorSlackUserId?: string | null; actorTeamsAadUserId?: string | null };
+
+// The exact call to run after approval, and where to report back. Stored encrypted because
+// the arguments can hold anything; approvers see the redacted copy in `payload`.
+export type ApprovalRequest = {
+  principalId: string;
+  toolName: string;
+  app: string;
+  action: string;
+  args: Record<string, unknown>;
+  origin?: { channel: string; to: string; accountId?: string; threadId?: string; sessionKey?: string };
+};
 
 export type ApprovalActor = {
   userId: string | null;
@@ -11,8 +29,12 @@ export type ApprovalActor = {
 
 export type ApprovalDecisionResult = { statusCode: number; body: Record<string, unknown> };
 
-const APPROVAL_COLUMNS = `id, workspace_id, requested_by_user_id, status, action, resource, payload,
-  decided_by_user_id, decided_at, created_at`;
+export const APPROVAL_COLUMNS = `id, workspace_id, requested_by_user_id, status, action, resource, payload,
+  decided_by_user_id, decided_at, created_at, expires_at, execution_status`;
+
+const APPROVAL_TTL = "24 hours";
+// Longer than the plugin's own request timeouts, so only a crashed run is swept up.
+const CLAIM_TIMEOUT = "5 minutes";
 
 function uniqueIds(value: unknown): string[] {
   return Array.isArray(value)
@@ -20,28 +42,170 @@ function uniqueIds(value: unknown): string[] {
     : [];
 }
 
+export async function createApproval(pool: Database, input: {
+  workspace: Workspace;
+  actor: AuditActor;
+  action: string;
+  resource: string;
+  payload: Record<string, unknown>;
+  requirement: ReturnType<typeof summarizeApprovalRequirement>;
+  execution?: { request: ApprovalRequest; masterKey: Buffer };
+}): Promise<{ approval: Record<string, any>; duplicate: boolean } | null> {
+  const { workspace, actor, action, resource, requirement, execution } = input;
+  const record = (db: Queryable, eventType: string, resourceId?: string) => audit(db, {
+    companyId: workspace.company_id,
+    workspaceId: workspace.id,
+    ...actor,
+    eventType,
+    resourceType: "approval",
+    resourceId,
+    outcome: resourceId ? undefined : "deny",
+    metadata: { action, resource, approvalRequirement: requirement },
+  });
+  if (requirement.approverSlackUserIds.length + requirement.approverTeamsUserIds.length < 1) {
+    await record(pool, "approval.request_denied");
+    return null;
+  }
+  const request = execution ? JSON.stringify(execution.request) : null;
+  const requestHash = execution && request ? createHmac("sha256", execution.masterKey).update(request).digest("hex") : null;
+  return withTransaction(pool, async (db) => {
+    if (requestHash) await expirePending(db, workspace.id);
+    const inserted = await db.query(
+      `INSERT INTO approvals (workspace_id, requested_by_user_id, action, resource, payload,
+                              request_encrypted, request_hash, execution_status, expires_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, CASE WHEN $8::text IS NULL THEN NULL ELSE now() + $9::interval END)
+       ON CONFLICT (workspace_id, request_hash) WHERE status = 'pending' AND request_hash IS NOT NULL DO NOTHING
+       RETURNING ${APPROVAL_COLUMNS}`,
+      [
+        workspace.id,
+        actor.actorUserId ?? null,
+        action,
+        resource,
+        { ...redactRecordForPersistence(input.payload), operantApproval: requirement },
+        execution && request ? encryptSecret(request, execution.masterKey) : null,
+        requestHash,
+        execution ? "queued" : null,
+        APPROVAL_TTL,
+      ],
+    );
+    if (!inserted.rowCount) {
+      const existing = await db.query(
+        `SELECT ${APPROVAL_COLUMNS} FROM approvals WHERE workspace_id = $1 AND request_hash = $2 ORDER BY created_at DESC LIMIT 1`,
+        [workspace.id, requestHash],
+      );
+      return { approval: existing.rows[0], duplicate: true };
+    }
+    await record(db, "approval.requested", inserted.rows[0].id);
+    return { approval: inserted.rows[0], duplicate: false };
+  });
+}
+
+async function expirePending(db: Queryable, workspaceId: string): Promise<void> {
+  await db.query(
+    "UPDATE approvals SET status = 'expired' WHERE workspace_id = $1 AND status = 'pending' AND expires_at <= now()",
+    [workspaceId],
+  );
+}
+
+export type ClaimedApproval = {
+  approvalId: string;
+  outcome: "run" | "denied" | "expired" | "policy_denied" | "unconfirmed";
+  request: ApprovalRequest;
+};
+
+// Hands out each settled approval once. A run that was claimed but never reported back may
+// or may not have happened, so it is surfaced as unconfirmed and never handed out to run again.
+export async function claimApproval(pool: Database, input: {
+  workspace: Workspace;
+  masterKey: Buffer;
+  isDeniedByPolicy: (request: ApprovalRequest) => Promise<boolean>;
+}): Promise<ClaimedApproval | null> {
+  const { workspace } = input;
+  await expirePending(pool, workspace.id);
+  return withTransaction(pool, async (client) => {
+    const next = await client.query(
+      `SELECT id, status, execution_status, request_encrypted, expires_at <= now() AS stale
+       FROM approvals
+       WHERE workspace_id = $1
+         AND ((execution_status = 'queued' AND status <> 'pending')
+           OR (execution_status = 'running' AND claimed_at < now() - $2::interval))
+       ORDER BY created_at
+       LIMIT 1
+       FOR UPDATE SKIP LOCKED`,
+      [workspace.id, CLAIM_TIMEOUT],
+    );
+    const row = next.rows[0];
+    if (!row) {
+      return null;
+    }
+    const request = JSON.parse(decryptSecret(row.request_encrypted, input.masterKey)) as ApprovalRequest;
+    const outcome: ClaimedApproval["outcome"] = row.execution_status === "running" ? "unconfirmed"
+      : row.status !== "approved" ? row.status
+        : row.stale ? "expired"
+          : await input.isDeniedByPolicy(request) ? "policy_denied"
+            : "run";
+    const executionStatus = outcome === "run" ? "running" : outcome === "unconfirmed" ? "unconfirmed" : "not_run";
+    await client.query(
+      `UPDATE approvals
+       SET execution_status = $2, claimed_at = now(),
+           request_encrypted = CASE WHEN $2 = 'running' THEN request_encrypted END
+       WHERE id = $1`,
+      [row.id, executionStatus],
+    );
+    await auditExecution(client, workspace, row.id, executionStatus, { reason: outcome });
+    return { approvalId: row.id, outcome, request };
+  });
+}
+
+export async function completeApproval(pool: Database, input: {
+  workspace: Workspace;
+  approvalId: string;
+  outcome: "succeeded" | "failed" | "unconfirmed";
+}): Promise<boolean> {
+  return withTransaction(pool, async (db) => {
+    const updated = await db.query(
+      `UPDATE approvals SET execution_status = $3, request_encrypted = NULL
+       WHERE id = $1 AND workspace_id = $2 AND execution_status = 'running'`,
+      [input.approvalId, input.workspace.id, input.outcome],
+    );
+    if (!updated.rowCount) return false;
+    await auditExecution(db, input.workspace, input.approvalId, input.outcome);
+    return true;
+  });
+}
+
+function auditExecution(db: Queryable, workspace: Workspace, approvalId: string, status: string, metadata: Record<string, unknown> = {}) {
+  return audit(db, {
+    companyId: workspace.company_id,
+    workspaceId: workspace.id,
+    eventType: `approval.execution_${status}`,
+    resourceType: "approval",
+    resourceId: approvalId,
+    outcome: status,
+    metadata,
+  });
+}
+
 // The one path that decides an approval, shared by every surface that can approve. The row
 // lock serializes concurrent approvers so the threshold is counted once.
 export async function decideApproval(pool: Database, input: {
-  workspace: { id: string; company_id: string };
+  workspace: Workspace;
   approvalId: string;
   status: "approved" | "denied";
   actor: ApprovalActor;
 }): Promise<ApprovalDecisionResult> {
   const { workspace, approvalId, status, actor } = input;
-  const client = await pool.connect();
-  try {
-    await client.query("BEGIN");
+  return withTransaction(pool, async (client) => {
     const pending = await client.query(
       `SELECT payload
        FROM approvals
        WHERE id = $1 AND workspace_id = $2 AND status = 'pending'
+         AND (expires_at IS NULL OR expires_at > now())
        LIMIT 1
        FOR UPDATE`,
       [approvalId, workspace.id],
     );
     if (!pending.rowCount) {
-      await client.query("COMMIT");
       return { statusCode: 404, body: { error: "Pending approval not found" } };
     }
     const requirement = pending.rows[0].payload?.operantApproval ?? {};
@@ -69,7 +233,6 @@ export async function decideApproval(pool: Database, input: {
     });
     const refuse = async (reason: string, statusCode: number, body: Record<string, unknown>) => {
       await record("approval.decision_denied", { reason, requiredApprovers }, "deny");
-      await client.query("COMMIT");
       return { statusCode, body };
     };
 
@@ -120,12 +283,6 @@ export async function decideApproval(pool: Database, input: {
         [approvalId, workspace.id],
       );
     await record(settled ? `approval.${status}` : "approval.approval_recorded", { approvalsReceived });
-    await client.query("COMMIT");
     return { statusCode: 200, body: { ...result.rows[0], approvalDecision: { status, approvalsReceived, minApprovals } } };
-  } catch (error) {
-    await client.query("ROLLBACK").catch(() => {});
-    throw error;
-  } finally {
-    client.release();
-  }
+  });
 }

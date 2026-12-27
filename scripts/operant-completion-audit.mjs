@@ -87,6 +87,8 @@ const composeEvidenceInputs = [
   "apps/control-plane/src/auth.ts",
   "apps/control-plane/src/db.ts",
   "apps/control-plane/src/openclaw-ops.ts",
+  "apps/control-plane/src/approvals.ts",
+  "apps/control-plane/src/audit.ts",
   "apps/control-plane/src/server.ts",
   "apps/control-plane/src/openclaw-config.ts",
   "apps/control-plane/src/policy.ts",
@@ -381,8 +383,7 @@ async function adminListProjectionCheck() {
   addCheck("security", "admin list explicit projections", problems.length === 0, problems.length ? `${file}: ${problems.join("; ")}` : `${file}: listDefinitions use explicit columns`);
 }
 
-async function serverSqlProjectionCheck() {
-  const file = "apps/control-plane/src/server.ts";
+async function serverSqlProjectionCheck(file) {
   let body = "";
   try {
     body = await source(file);
@@ -1280,7 +1281,8 @@ async function main() {
     ["member-scoped approvals", /scopedListQuery[\s\S]*approverSlackUserIds/],
   ]);
   await adminListProjectionCheck();
-  await serverSqlProjectionCheck();
+  await serverSqlProjectionCheck("apps/control-plane/src/server.ts");
+  await serverSqlProjectionCheck("apps/control-plane/src/approvals.ts");
   await patternCheck("security", "admin login bootstrap secret", "apps/control-plane/src/server.ts", [
     ["admin login token env", /OPERANT_ADMIN_LOGIN_TOKEN/],
     ["admin token constant-time compare", /adminLoginTokenValidation[\s\S]*timingSafeEqualString/],
@@ -1322,9 +1324,6 @@ async function main() {
   await patternCheck("security", "admin mutation transactional write boundaries", "apps/control-plane/src/server.ts", [
     ["approval create transaction begin", /handleCreateApproval[\s\S]*await client\.query\("BEGIN"\)/],
     ["approval create action/resource validation", /handleCreateApproval[\s\S]*action: policyIdentifierSchema[\s\S]*resource: policyIdentifierSchema/],
-    ["approval create audit in transaction", /handleCreateApproval[\s\S]*eventType: "approval\.requested"[\s\S]*await client\.query\("COMMIT"\)/],
-    ["approval create transaction rollback", /handleCreateApproval[\s\S]*await client\.query\("ROLLBACK"\)\.catch/],
-    ["approval duplicate decision denial", /existingDecision[\s\S]*duplicate_decision[\s\S]*Approval decision already recorded/],
     ["integration credential transaction begin", /handleUpsertIntegrationCredential[\s\S]*await client\.query\("BEGIN"\)/],
     ["integration credential write in transaction", /handleUpsertIntegrationCredential[\s\S]*upsertCredential\(client/],
     ["integration credential audit in transaction", /handleUpsertIntegrationCredential[\s\S]*eventType: "integration_credential\.upserted"[\s\S]*await client\.query\("COMMIT"\)/],
@@ -1425,15 +1424,33 @@ async function main() {
   ]);
   await patternCheck("security", "redaction before durable metadata writes", "apps/control-plane/src/server.ts", [
     ["bounded metadata schema import", /metadataRecordSchema/],
-    ["approval payload bounded before redaction", /payload:\s*metadataRecordSchema\.default\(\{\}\)[\s\S]*redactRecordForPersistence\(body\.payload\)/],
     ["OpenClaw event metadata bounded before redaction", /metadata:\s*metadataRecordSchema\.default\(\{\}\)[\s\S]*const metadata = redactRecordForPersistence\(body\.metadata\)/],
-    ["audit metadata redaction", /redactRecordForPersistence\(input\.metadata \?\? \{\}\)/],
     ["OpenClaw event metadata redaction", /const metadata = redactRecordForPersistence\(body\.metadata\)/],
     ["observation session metadata redaction", /const sessionMetadata = redactRecordForPersistence\(observed\.metadata\)/],
     ["observation usage metadata redaction", /const usageMetadata = redactRecordForPersistence\(usage\.metadata\)/],
     ["observation usage token bounds", /usageTokenCountSchema\.safeParse\(usage\.inputTokens\)[\s\S]*usageTokenCountSchema\.safeParse\(usage\.outputTokens\)[\s\S]*usageSkipped/],
     ["observation task metadata redaction", /const taskMetadata = redactRecordForPersistence\(observed\.metadata\)/],
-    ["approval payload redaction", /redactRecordForPersistence\(body\.payload\)/],
+  ]);
+  await patternCheck("security", "approval payload bounded before persistence", "apps/control-plane/src/server.ts", [
+    ["dashboard approval payload bounds", /handleCreateApproval[\s\S]*?payload:\s*metadataRecordSchema\.default\(\{\}\)[\s\S]*?createApproval\(/],
+    ["agent approval payload bounds", /handlePluginApprovalRequest[\s\S]*?pluginApprovalRequestSchema\.parse[\s\S]*?createApproval\(/],
+  ]);
+  await patternCheck("security", "agent approval argument bounds", "apps/control-plane/src/schema.ts", [
+    ["bounded agent arguments", /pluginApprovalRequestSchema = z\.object\(\{[\s\S]*?args: metadataRecordSchema/],
+  ]);
+  await patternCheck("security", "audit metadata redaction", "apps/control-plane/src/audit.ts", [
+    ["audit metadata redaction", /redactRecordForPersistence\(input\.metadata \?\? \{\}\)/],
+  ]);
+  await patternCheck("security", "transaction helper", "apps/control-plane/src/db.ts", [
+    ["begin, commit and rollback", /withTransaction[\s\S]*query\("BEGIN"\)[\s\S]*await run\(client\)[\s\S]*query\("COMMIT"\)[\s\S]*query\("ROLLBACK"\)\.catch/],
+  ]);
+  await patternCheck("security", "approval lifecycle boundaries", "apps/control-plane/src/approvals.ts", [
+    ["approval payload redaction", /redactRecordForPersistence\(input\.payload\)/],
+    ["approval create audit in transaction", /createApproval\([\s\S]*?withTransaction\([\s\S]*?INSERT INTO approvals[\s\S]*?record\(db, "approval\.requested"/],
+    ["approval decision transaction", /decideApproval\([\s\S]*?withTransaction\([\s\S]*?FOR UPDATE/],
+    ["approval duplicate decision denial", /duplicate_decision[\s\S]*Approval decision already recorded/],
+    ["approved call encrypted at rest", /encryptSecret\(request, execution\.masterKey\)/],
+    ["approval claimed once", /claimApproval\([\s\S]*?FOR UPDATE SKIP LOCKED/],
   ]);
   await patternCheck("openclaw", "atomic OpenClaw config file writes", "apps/control-plane/src/server.ts", [
     ["atomic config writer", /async function writeOpenClawConfigFile/],

@@ -1,5 +1,7 @@
-import { definePluginEntry, jsonResult } from "openclaw/plugin-sdk/core";
+import { definePluginEntry, jsonResult, type OpenClawConfig } from "openclaw/plugin-sdk/core";
+import { sendDurableMessageBatch } from "openclaw/plugin-sdk/channel-message-runtime";
 import { Type } from "typebox";
+import { APPROVAL_NAMESPACE, createApprovalRunner, handleApprovalClick, renderChatPayload, type ApprovalDependencies } from "./approvals.js";
 import { createOperantClient, type OperantClient } from "./operant-client.js";
 import { createMemorySearchTool, createMemoryWriteTool, createSkillsSearchTool } from "./memory/tools.js";
 import { createPipedreamClient, type PipedreamClient } from "./pipedream/client.js";
@@ -108,6 +110,50 @@ export default definePluginEntry({
     api.registerTool((ctx) => createPipedreamConnectAppTool(factoryDeps(ctx)));
     api.registerTool((ctx) => createPipedreamListConnectionsTool(factoryDeps(ctx)));
     api.registerTool((ctx) => createPipedreamListActionsTool(factoryDeps(ctx)));
-    api.registerTool((ctx) => createPipedreamRunActionTool(factoryDeps(ctx)));
+
+    const approvals: ApprovalDependencies = {
+      operantClient,
+      pipedreamClient: pipedream.pipedreamClient,
+      send: async (origin, message) => {
+        const result = await sendDurableMessageBatch({
+          cfg: api.runtime.config.current() as OpenClawConfig,
+          channel: origin.channel as Parameters<typeof sendDurableMessageBatch>[0]["channel"],
+          to: origin.to,
+          accountId: origin.accountId,
+          threadId: origin.threadId,
+          payloads: [renderChatPayload(origin.channel, message)],
+        });
+        if (result.status === "failed" || result.status === "partial_failed") throw result.error;
+        if (result.status === "suppressed") throw new Error(result.reason);
+      },
+      notifyAgent: (sessionKey, text) => void api.runtime.system.enqueueSystemEvent(text, { sessionKey }),
+      log: (message) => api.logger.warn(`[operant-plugin] ${message}`),
+    };
+    api.registerTool((ctx) => createPipedreamRunActionTool({
+      ...factoryDeps(ctx),
+      send: approvals.send,
+      log: approvals.log,
+      origin: ctx.deliveryContext?.channel && ctx.deliveryContext.to
+        ? {
+            channel: ctx.deliveryContext.channel,
+            to: ctx.deliveryContext.to,
+            accountId: ctx.deliveryContext.accountId,
+            threadId: ctx.deliveryContext.threadId?.toString(),
+            sessionKey: ctx.sessionKey,
+          }
+        : undefined,
+    }));
+
+    const runner = createApprovalRunner(approvals);
+    api.registerService({ id: "operant-approvals", start: () => runner.start(), stop: () => runner.stop() });
+    api.registerInteractiveHandler({
+      channel: "slack",
+      namespace: APPROVAL_NAMESPACE,
+      handler: (ctx) => handleApprovalClick(
+        approvals,
+        ctx as Parameters<typeof handleApprovalClick>[1],
+        () => void runner.tick(),
+      ),
+    });
   },
 });

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import type { OperantClient, PolicyDecision, PolicyEffect } from "../src/operant-client.js";
+import type { ApprovalRequest, OperantClient, PolicyDecision, PolicyEffect } from "../src/operant-client.js";
 import type { PipedreamClient, PipedreamToolCallResult, PipedreamToolListing } from "../src/pipedream/client.js";
 import {
   createPipedreamConnectAppTool,
@@ -9,11 +9,15 @@ import {
   createPipedreamRunActionTool,
   createPipedreamSearchAppsTool,
   deriveAppAction,
-  type PipedreamToolDependencies,
+  type RunActionDependencies,
 } from "../src/pipedream/tools.js";
 
 function stubOperantClient(decide: (toolName: string) => PolicyEffect): OperantClient {
   return {
+    requestApproval: async () => ({ status: "no_approval_rule", action: "", resource: "" }),
+    decideApproval: async () => ({ ok: false }),
+    claimApproval: async () => ({ claim: null }),
+    completeApproval: async () => ({ recorded: true }),
     getUserContext: async () => ({ sessionKey: "k", workspaceId: "w", slackUserId: null, roles: [] }),
     checkPolicy: async (input) => {
       const decision: PolicyDecision = {
@@ -61,11 +65,13 @@ function stubPipedreamClient(opts: {
   };
 }
 
-function deps(overrides: Partial<PipedreamToolDependencies> = {}): PipedreamToolDependencies {
+function deps(overrides: Partial<RunActionDependencies> = {}): RunActionDependencies {
   return {
     pipedreamClient: stubPipedreamClient(),
     operantClient: stubOperantClient(() => "allow"),
     principalId: "U_alice",
+    send: async () => {},
+    log: () => {},
     ...overrides,
   };
 }
@@ -184,13 +190,44 @@ test("run_action returns policy_denied without calling Pipedream when policy den
   assert.equal(pipedreamClient.callCalls.length, 0);
 });
 
-test("run_action surfaces approval_required as a workflow status, not an error", async () => {
+test("run_action asks reachable approvers and does not run the action", async () => {
+  const pipedreamClient = stubPipedreamClient();
+  const origin = { channel: "slack", to: "channel:C1", threadId: "1.2" };
+  const sent: string[] = [];
+  let requested: ApprovalRequest | undefined;
   const tool = createPipedreamRunActionTool(deps({
-    operantClient: stubOperantClient(() => "approval_required"),
+    pipedreamClient,
+    origin,
+    send: async (target) => {
+      if (target.to === "user:U_bob") throw new Error("cannot DM");
+      sent.push(target.to);
+    },
+    operantClient: {
+      ...stubOperantClient(() => "approval_required"),
+      requestApproval: async (input) => {
+        requested = input;
+        return {
+          status: "pending", approvalId: "a1", duplicate: false, expiresAt: "t", preview: input.args, minApprovals: 1,
+          approverSlackUserIds: ["U_bob", "U_carol", "U_dan"], approverTeamsUserIds: [], cardSlackUserIds: ["U_bob", "U_carol"],
+        };
+      },
+    },
   }));
-  const result = await tool.execute("call-1", { toolName: "gmail-send-email" });
-  const body = parseFirstTextBlock(result) as { status?: string };
-  assert.equal(body.status, "approval_required");
+  const body = parseFirstTextBlock(await tool.execute("call-1", { toolName: "gmail-send-email", args: { to: "x" } })) as Record<string, unknown>;
+  assert.equal(body.status, "approval_pending");
+  assert.deepEqual(body.approvers, ["U_bob", "U_carol", "U_dan"]);
+  assert.deepEqual(body.askedInSlack, ["U_carol"]);
+  assert.deepEqual(sent, ["user:U_carol"]);
+  assert.deepEqual(requested, { principalId: "U_alice", toolName: "gmail-send-email", app: "gmail", action: "send-email", args: { to: "x" }, origin });
+  assert.equal(pipedreamClient.callCalls.length, 0);
+});
+
+test("run_action explains when no approval rule names an approver", async () => {
+  const pipedreamClient = stubPipedreamClient();
+  const tool = createPipedreamRunActionTool(deps({ pipedreamClient, operantClient: stubOperantClient(() => "approval_required") }));
+  const body = parseFirstTextBlock(await tool.execute("call-1", { toolName: "gmail-send-email" })) as { error?: string };
+  assert.equal(body.error, "no_approval_rule");
+  assert.equal(pipedreamClient.callCalls.length, 0);
 });
 
 test("run_action surfaces Pipedream connect-link responses verbatim", async () => {

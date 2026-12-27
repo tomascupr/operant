@@ -42,6 +42,8 @@ const composeEvidenceInputs = [
   "apps/control-plane/src/auth.ts",
   "apps/control-plane/src/db.ts",
   "apps/control-plane/src/openclaw-ops.ts",
+  "apps/control-plane/src/approvals.ts",
+  "apps/control-plane/src/audit.ts",
   "apps/control-plane/src/server.ts",
   "apps/control-plane/src/openclaw-config.ts",
   "apps/control-plane/src/policy.ts",

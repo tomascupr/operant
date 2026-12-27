@@ -207,6 +207,10 @@ in the body and resolve the platform (Slack or Teams) from its shape.
 | POST   | `/internal/openclaw/events`                | Ingest OpenClaw lifecycle events (session start/stop, tool invocation, approval requested).      |
 | POST   | `/internal/plugin/user-context`            | Fetch context for the calling Slack user: roles, allowed channels, tool entitlements.            |
 | POST   | `/internal/plugin/policy-check`            | Plugin asks "can this chat user do `tool/action` in `channel`?" using the same engine as `/api/policy/evaluate`. |
+| POST   | `/internal/plugin/approvals`               | Save an action that policy marked `approval_required`. Returns `pending` with the approvers, or `no_approval_rule`. Identical pending requests return the same approval. |
+| POST   | `/internal/plugin/approvals/decision`      | Record a Slack button click. Applies the same approver, permission, and threshold checks as the dashboard. |
+| POST   | `/internal/plugin/approvals/claim`         | Hand out the next settled approval, at most once: `run`, `denied`, `expired`, `policy_denied`, or `unconfirmed`. |
+| POST   | `/internal/plugin/approvals/complete`      | Record how a claimed action ended: `succeeded`, `failed`, or `unconfirmed`. |
 | POST   | `/internal/plugin/pipedream/apps`          | Plugin searches the Pipedream app catalog for Slack self-service.                                |
 | POST   | `/internal/plugin/pipedream/connect-token` | Plugin creates a Pipedream Connect link for the requesting Slack user.                           |
 | POST   | `/internal/plugin/pipedream/accounts`      | Plugin lists the requesting Slack user's connected Pipedream accounts.                           |

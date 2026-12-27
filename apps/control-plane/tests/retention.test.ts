@@ -32,8 +32,8 @@ test("supports expected wipe scopes", () => {
   assert.deepEqual([...retentionWipeScopes].sort(), ["audit", "sessions", "usage", "workspace"]);
 });
 
-test("usage wipe only deletes usage events", () => {
-  assert.deepEqual(buildWipeStatements("usage").map((statement) => statement.label), ["usageEvents"]);
+test("usage wipe only deletes usage and spending", () => {
+  assert.deepEqual(buildWipeStatements("usage").map((statement) => statement.label), ["usageEvents", "modelSpending"]);
 });
 
 test("sessions wipe removes linked usage before jobs and sessions", () => {
@@ -65,7 +65,7 @@ test("workspace wipe removes operational state but keeps workspace identity tabl
 
 test("retention purge targets operational time-series records only", () => {
   const labels = buildRetentionPurgeStatements().map((statement) => statement.label);
-  assert.deepEqual(labels, ["usageEvents", "usageEventsLinkedToExpiredSessions", "jobsLinkedToExpiredSessions", "jobs", "sessions", "approvals", "auditLogs"]);
+  assert.deepEqual(labels, ["usageEvents", "modelSpending", "usageEventsLinkedToExpiredSessions", "jobsLinkedToExpiredSessions", "jobs", "sessions", "approvals", "auditLogs"]);
   const sql = buildRetentionPurgeStatements().map((statement) => statement.sql).join("\n");
   assert.equal(sql.includes("integration_credentials"), false);
   assert.equal(sql.includes("workspace_settings"), false);

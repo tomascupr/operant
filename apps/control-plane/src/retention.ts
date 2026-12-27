@@ -26,13 +26,17 @@ export const retentionExportQueries = {
   sessions: "SELECT id, openclaw_session_key, channel_type, chat_channel_id, chat_principal_id, slack_channel_id, slack_user_id, teams_conversation_id, teams_aad_user_id, status, last_event_at, metadata, created_at FROM sessions WHERE workspace_id = $1 ORDER BY created_at",
   jobs: "SELECT id, session_id, openclaw_run_id, status, started_at, finished_at, metadata, created_at FROM jobs WHERE workspace_id = $1 ORDER BY created_at",
   usageEvents: "SELECT id, session_id, job_id, provider, model, input_tokens, output_tokens, tool_name, estimated_cost_usd, metadata, created_at FROM usage_events WHERE workspace_id = $1 ORDER BY created_at",
+  modelSpending: "SELECT id, principal_id, provider, model, input_tokens, output_tokens, cost_usd, created_at FROM model_spending WHERE workspace_id = $1 ORDER BY created_at",
   openclawConfigs: "SELECT id, config, config_path, checksum, generated_at FROM openclaw_configs WHERE workspace_id = $1 ORDER BY generated_at",
 } as const;
 
 export function buildWipeStatements(scope: RetentionWipeScope): WipeStatement[] {
   switch (scope) {
     case "usage":
-      return [{ label: "usageEvents", sql: "DELETE FROM usage_events WHERE workspace_id = $1" }];
+      return [
+        { label: "usageEvents", sql: "DELETE FROM usage_events WHERE workspace_id = $1" },
+        { label: "modelSpending", sql: "DELETE FROM model_spending WHERE workspace_id = $1" },
+      ];
     case "sessions":
       return [
         {
@@ -52,6 +56,8 @@ export function buildWipeStatements(scope: RetentionWipeScope): WipeStatement[] 
     case "workspace":
       return [
         { label: "usageEvents", sql: "DELETE FROM usage_events WHERE workspace_id = $1" },
+        { label: "modelSpending", sql: "DELETE FROM model_spending WHERE workspace_id = $1" },
+        { label: "spendingAlerts", sql: "DELETE FROM spending_alerts WHERE workspace_id = $1" },
         { label: "jobs", sql: "DELETE FROM jobs WHERE workspace_id = $1" },
         { label: "sessions", sql: "DELETE FROM sessions WHERE workspace_id = $1" },
         { label: "approvalDecisions", sql: "DELETE FROM approval_decisions WHERE workspace_id = $1" },
@@ -72,6 +78,12 @@ export function buildWipeStatements(scope: RetentionWipeScope): WipeStatement[] 
 export function buildRetentionPurgeStatements(): RetentionPurgeStatement[] {
   return [
     { label: "usageEvents", sql: "DELETE FROM usage_events WHERE workspace_id = $1 AND created_at < $2" },
+    // A short retention window must not reset this month's spending limits.
+    {
+      label: "modelSpending",
+      sql: `DELETE FROM model_spending
+            WHERE workspace_id = $1 AND created_at < LEAST($2, date_trunc('month', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')`,
+    },
     {
       label: "usageEventsLinkedToExpiredSessions",
       sql: `DELETE FROM usage_events

@@ -119,7 +119,27 @@ export interface ClaimedApproval {
   request: ApprovalRequest;
 }
 
+export interface SpendingRecord {
+  id: string;
+  principalId: string | null;
+  provider: string;
+  model: string;
+  inputTokens: number;
+  outputTokens: number;
+  // Null when OpenClaw knows no price for the model.
+  costUsd: number | null;
+}
+
+export interface SpendingStatus {
+  limited: boolean;
+  refusal: string | null;
+  alerts: string[];
+  adminSlackUserIds: string[];
+}
+
 export interface OperantClient {
+  checkSpending(input: { principalId: string | null }): Promise<SpendingStatus>;
+  recordSpending(input: SpendingRecord): Promise<SpendingStatus>;
   requestApproval(input: ApprovalRequest): Promise<ApprovalTicket | { status: "no_approval_rule"; action: string; resource: string }>;
   decideApproval(input: { approvalId: string; status: "approved" | "denied"; slackUserId: string }): Promise<ApprovalDecisionResult>;
   claimApproval(): Promise<{ claim: ClaimedApproval | null }>;
@@ -168,6 +188,12 @@ export function createOperantClient({ baseUrl, token, fetchImpl = fetch }: Opera
     return (await response.json()) as T;
   }
   return {
+    checkSpending(input) {
+      return post("/internal/plugin/spending/check", input);
+    },
+    recordSpending(input) {
+      return post("/internal/plugin/spending/record", input);
+    },
     requestApproval(input) {
       return post("/internal/plugin/approvals", input);
     },

@@ -132,6 +132,7 @@ test("generates Slack Socket Mode config with SecretRefs, policy, and safe gatew
   });
   assert.deepEqual(config.plugins.entries.operant, {
     enabled: true,
+    hooks: { allowConversationAccess: true },
   });
   assert.deepEqual(config.channels.slack.botToken, {
     source: "exec",
@@ -290,7 +291,7 @@ test("generates mixed Slack and Teams channel config with Teams SecretRefs", () 
   // operant plugin is always present
   assert.deepEqual(config.plugins.allow, ["slack", "msteams", "operant", "openai"]);
   assert.deepEqual(config.plugins.entries.msteams, { enabled: true });
-  assert.deepEqual(config.plugins.entries.operant, { enabled: true });
+  assert.equal(config.plugins.entries.operant.enabled, true);
   // Slack channel config unchanged when Slack is configured
   assert.equal(config.channels.slack.channels.C1.enabled, true);
   assert.equal(config.channels.msteams.appId, "11111111-1111-4111-8111-111111111111");
@@ -340,7 +341,7 @@ test("keeps the operant plugin when only Teams is configured", () => {
   })) as any;
 
   assert.deepEqual(config.plugins.allow, ["msteams", "operant", "openai"]);
-  assert.deepEqual(config.plugins.entries.operant, { enabled: true });
+  assert.equal(config.plugins.entries.operant.enabled, true);
   assert.equal(config.channels.slack, undefined);
   assert.equal(config.channels.msteams.enabled, true);
 });

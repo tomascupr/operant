@@ -44,7 +44,7 @@ same process.
 | Method | Path             | Auth        | Purpose                                                                |
 | ------ | ---------------- | ----------- | ---------------------------------------------------------------------- |
 | GET    | `/api/settings`  | session     | Workspace settings (company name, retention windows, defaults).        |
-| PUT    | `/api/settings`  | session     | Update workspace settings.                                             |
+| PUT    | `/api/settings`  | session     | Update workspace settings. `monthlyLimitUsd` and `personMonthlyLimitUsd` set spending limits; `null` removes one. |
 | GET    | `/api/summary`   | session     | Readiness summary: latest config checksum, missing-credential summary. |
 
 ## Credentials
@@ -182,7 +182,7 @@ emits an audit row (`workflow.created`, `workflow.applied`, `workflow.deleted`,
 | POST   | `/api/approvals`         | session | Create an approval request. Body `{action, resource, payload?}`. 201 on success; 409 if no enabled approval policy matches. |
 | POST   | `/api/approvals/<id>/decision` | session | Decide a pending approval. Body `{status: "approved" \| "denied"}`. |
 | GET    | `/api/usage`             | session | Per-event usage rows (tokens, cost).                    |
-| GET    | `/api/usage/summary`     | session | Roll-up of usage and cost by model, tool, day, and Slack user (`byUser`; events with no session bucket as `unattributed`). The `byUser` rollup groups on `slack_user_id` only, so Teams-originated sessions currently roll up under `unattributed` rather than per-Teams-user. |
+| GET    | `/api/usage/summary`     | session | Roll-up of usage and cost by model, tool, day, and Slack user (`byUser`; events with no session bucket as `unattributed`). The `byUser` rollup groups on `slack_user_id` only, so Teams-originated sessions currently roll up under `unattributed` rather than per-Teams-user. `spending` holds this month's limits and what each person has spent. |
 
 ## Retention
 
@@ -211,6 +211,8 @@ in the body and resolve the platform (Slack or Teams) from its shape.
 | POST   | `/internal/plugin/approvals/decision`      | Record a Slack button click. Applies the same approver, permission, and threshold checks as the dashboard. |
 | POST   | `/internal/plugin/approvals/claim`         | Hand out the next settled approval, at most once: `run`, `denied`, `expired`, `policy_denied`, or `unconfirmed`. |
 | POST   | `/internal/plugin/approvals/complete`      | Record how a claimed action ended: `succeeded`, `failed`, or `unconfirmed`. |
+| POST   | `/internal/plugin/spending/check`          | Plugin asks whether a new run may start. Returns `refusal` (text for the person, or null) and any admin warnings that are due. |
+| POST   | `/internal/plugin/spending/record`         | Record what one run cost: person, model, token counts, and price. Never message text. Repeating an `id` counts once. |
 | POST   | `/internal/plugin/pipedream/apps`          | Plugin searches the Pipedream app catalog for Slack self-service.                                |
 | POST   | `/internal/plugin/pipedream/connect-token` | Plugin creates a Pipedream Connect link for the requesting Slack user.                           |
 | POST   | `/internal/plugin/pipedream/accounts`      | Plugin lists the requesting Slack user's connected Pipedream accounts.                           |

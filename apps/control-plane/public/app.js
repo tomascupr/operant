@@ -446,6 +446,24 @@ function usageTable(title, columns, rows, emptyTitle) {
   return surface;
 }
 
+function renderSpending(spending) {
+  const ofLimit = (spent, limit) => (limit === null ? `${usd(spent)} (no limit)` : `${usd(spent)} of ${usd(limit)}`);
+  const target = $("spending-summary");
+  target.replaceChildren(
+    el("div", { className: "usage-cards" }, [
+      el("div", { className: "stat-tile" }, [
+        el("span", { className: "stat-value", textContent: ofLimit(spending.spentUsd, spending.limitUsd) }),
+        el("small", { textContent: "Whole workspace" }),
+      ]),
+    ]),
+    usageTable("By person", [
+      { label: "Person", render: (row) => text(row.principal_id, "Background work") },
+      { label: "Spent", render: (row) => ofLimit(row.cost_usd, row.principal_id ? spending.personLimitUsd : null) },
+      { label: "Tokens with no known price", render: (row) => number(row.unpriced_tokens) },
+    ], spending.byPerson, "No spending yet this month"),
+  );
+}
+
 function renderUsageSummary(usage) {
   const target = $("usage-summary");
   target.replaceChildren();
@@ -1169,6 +1187,8 @@ async function loadSummary() {
       form.elements.modelProvider.value = settings.modelProvider || "";
       form.elements.modelName.value = settings.modelName || "";
       form.elements.retentionDays.value = settings.retentionDays || "";
+      form.elements.monthlyLimitUsd.value = settings.monthlyLimitUsd ?? "";
+      form.elements.personMonthlyLimitUsd.value = settings.personMonthlyLimitUsd ?? "";
     }
     const credForm = $("credentials-form");
     if (credForm) {
@@ -1219,6 +1239,7 @@ async function loadSummary() {
 
   try {
     appState.usageSummary = await request("/api/usage/summary");
+    renderSpending(appState.usageSummary.spending);
     renderUsageSummary(appState.usageSummary);
   } catch {
     $("usage-summary").replaceChildren(emptyState("Sign in required", "Usage totals are available to authorized users."));
@@ -1729,6 +1750,8 @@ $("settings-form").addEventListener("submit", async (event) => {
   for (const key of Object.keys(payload)) {
     if (payload[key] === "") delete payload[key];
   }
+  // An empty limit means no limit, not "leave it as it is".
+  for (const key of ["monthlyLimitUsd", "personMonthlyLimitUsd"]) payload[key] = payload[key] ? Number(payload[key]) : null;
   try {
     const result = await request("/api/settings", {
       method: "PUT",

@@ -150,7 +150,7 @@ function teamsConfigured(input: OpenClawConfigInput): boolean {
 
 function compilePlugins(input: OpenClawConfigInput) {
   const allow: string[] = [];
-  const entries: Record<string, { enabled: boolean }> = {};
+  const entries: Record<string, { enabled: boolean; hooks?: { allowConversationAccess: boolean } }> = {};
   if (slackConfigured(input)) {
     allow.push("slack");
     entries.slack = { enabled: true };
@@ -160,7 +160,8 @@ function compilePlugins(input: OpenClawConfigInput) {
     entries.msteams = { enabled: true };
   }
   allow.push("operant");
-  entries.operant = { enabled: true };
+  // Lets the plugin hold back a run and see what each one cost, for spending limits.
+  entries.operant = { enabled: true, hooks: { allowConversationAccess: true } };
   // Model providers are bundled plugins, and the allowlist applies to them too.
   allow.push(input.modelProvider);
   entries[input.modelProvider] = { enabled: true };

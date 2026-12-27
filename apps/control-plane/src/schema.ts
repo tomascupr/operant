@@ -196,6 +196,9 @@ export const integrationCredentialInputSchema = z.object({
 
 export type IntegrationCredentialInput = z.infer<typeof integrationCredentialInputSchema>;
 
+// Omitted leaves the limit alone; null removes it.
+const spendingLimitSchema = z.number().min(0.01).max(1_000_000_000).multipleOf(0.01).nullable().optional();
+
 export const workspaceSettingsUpdateSchema = z.object({
   companyName: displayNameSchema.optional(),
   workspaceName: displayNameSchema.optional(),
@@ -208,6 +211,8 @@ export const workspaceSettingsUpdateSchema = z.object({
   modelProvider: secretRefPartSchema.optional(),
   modelName: modelNameSchema.optional(),
   retentionDays: z.number().int().min(1).max(3650).optional(),
+  monthlyLimitUsd: spendingLimitSchema,
+  personMonthlyLimitUsd: spendingLimitSchema,
 });
 
 export type WorkspaceSettingsUpdateInput = z.infer<typeof workspaceSettingsUpdateSchema>;
@@ -217,6 +222,16 @@ export const pluginUserContextRequestSchema = z.object({
 });
 
 export type PluginUserContextRequest = z.infer<typeof pluginUserContextRequestSchema>;
+
+export const pluginSpendingRecordSchema = z.object({
+  id: z.uuid(),
+  principalId: chatPrincipalIdSchema.nullable(),
+  provider: z.string().min(1).max(120),
+  model: z.string().min(1).max(200),
+  inputTokens: z.number().int().nonnegative(),
+  outputTokens: z.number().int().nonnegative(),
+  costUsd: z.number().positive().max(1_000_000).nullable(),
+});
 
 export const approvalDecisionStatusSchema = z.enum(["approved", "denied"]);
 

@@ -315,6 +315,7 @@ test("/api/usage/summary returns per-user cost attribution alongside model, tool
     if (seeded) return seeded;
     const workspace = workspaceJoinQuery(sql);
     if (workspace) return workspace;
+    if (/FROM workspace_settings|FROM model_spending/.test(sql)) return result();
     if (/SELECT 1 FROM role_assignments/.test(sql)) return result([{ exists: true }]);
     if (/FROM users u\s+JOIN role_assignments/.test(sql)) return result([{ user_id: "user-owner", role_name: "owner" }]);
     if (/FROM role_assignments ra\s+JOIN role_permissions/.test(sql)) return result([{ action: "*", resource: "*" }]);

@@ -14,6 +14,8 @@ import {
 
 function stubOperantClient(decide: (toolName: string) => PolicyEffect): OperantClient {
   return {
+    checkSpending: async () => ({ limited: false, refusal: null, alerts: [], adminSlackUserIds: [] }),
+    recordSpending: async () => ({ limited: false, refusal: null, alerts: [], adminSlackUserIds: [] }),
     requestApproval: async () => ({ status: "no_approval_rule", action: "", resource: "" }),
     decideApproval: async () => ({ ok: false }),
     claimApproval: async () => ({ claim: null }),

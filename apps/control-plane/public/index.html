@@ -478,6 +478,10 @@
             </div>
           </div>
           <section class="panel">
+            <h3>Spending This Month</h3>
+            <div id="spending-summary" class="usage-grid">No spending yet.</div>
+          </section>
+          <section class="panel">
             <h3>Usage & Cost</h3>
             <div id="usage-summary" class="usage-grid">No usage events yet.</div>
           </section>
@@ -516,6 +520,8 @@
               </label>
               <label>Model name<input name="modelName" placeholder="Model name" /></label>
               <label>Retention days<input name="retentionDays" type="number" min="1" max="3650" placeholder="Retention days" /></label>
+              <label>Monthly limit, whole workspace (USD)<input name="monthlyLimitUsd" type="number" min="0.01" step="0.01" placeholder="No limit" /></label>
+              <label>Monthly limit, each person (USD)<input name="personMonthlyLimitUsd" type="number" min="0.01" step="0.01" placeholder="No limit" /></label>
               <div class="form-actions">
                 <button type="submit">Save Settings</button>
               </div>

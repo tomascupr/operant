@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 import { spawn } from "node:child_process";
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import { once } from "node:events";
 import { chmod, mkdtemp, mkdir, rm, stat, writeFile } from "node:fs/promises";
 import net from "node:net";
@@ -442,6 +442,52 @@ function assertAuditEventTypes(auditLog, expectedTypes, options = {}) {
   for (const secret of options.secrets || []) {
     if (serialized.includes(secret)) fail("Audit log leaked plaintext secret material");
   }
+}
+
+async function runSpendingLimitSmoke(baseUrl, internalToken, { adminToken, adminId, runSql }) {
+  const plugin = (route, body) => request(baseUrl, `/internal/plugin/spending/${route}`, { method: "POST", internalToken, body });
+  const setLimits = (body) => request(baseUrl, "/api/settings", { method: "PUT", token: adminToken, body });
+  const spend = (principalId, costUsd, id = randomUUID()) =>
+    plugin("record", { id, principalId, provider: "smoke", model: costUsd ? "priced" : "unpriced", inputTokens: 10, outputTokens: 5, costUsd });
+  const [alice, bob] = ["USPENDALICE", "USPENDBOB"];
+  await request(baseUrl, "/internal/plugin/spending/check", { method: "POST", internalToken: `${internalToken}-wrong`, body: { principalId: null }, expectStatus: 401 });
+
+  if ((await spend(alice, 7)).limited) fail("Spending reported a limit before one was set");
+  const set = await setLimits({ monthlyLimitUsd: 20, personMonthlyLimitUsd: 10 });
+  if (set.settings.monthlyLimitUsd !== 20 || set.settings.personMonthlyLimitUsd !== 10) fail("Settings did not save the spending limits");
+  await setLimits({ retentionDays: 90 });
+  const kept = await request(baseUrl, "/api/settings", { token: adminToken });
+  if (kept.monthlyLimitUsd !== 20 || kept.personMonthlyLimitUsd !== 10) fail("An unrelated settings change altered the spending limits");
+  await request(baseUrl, "/api/settings", { method: "PUT", token: adminToken, body: { monthlyLimitUsd: 0 }, expectStatus: 400 });
+
+  // Eight runs land together: one warning goes out, and a retried report counts once.
+  const retried = randomUUID();
+  const crossed = await Promise.all([spend(alice, 1, retried), spend(alice, 1, retried), ...Array.from({ length: 6 }, () => plugin("check", { principalId: alice }))]);
+  const warnings = crossed.flatMap((status) => status.alerts);
+  if (warnings.length !== 1 || !warnings[0].includes("$8.00 of the $10.00")) fail(`Expected one 80% warning, got ${JSON.stringify(warnings)}`);
+  if (!crossed.find((status) => status.alerts.length).adminSlackUserIds.includes(adminId)) fail("The spending warning did not name the admin");
+  if (crossed.some((status) => status.refusal)) fail("A person was refused before reaching the limit");
+
+  const reached = await spend(alice, 2);
+  if (reached.alerts.length !== 1 || !reached.refusal?.startsWith("Your AI budget")) fail("Reaching the person limit did not refuse and warn");
+  if (/limit/i.test(reached.refusal)) fail("OpenClaw replaces replies that mention a spending limit with a provider billing error");
+  if ((await plugin("check", { principalId: bob })).refusal) fail("One person's limit refused someone else");
+  const background = await spend(null, 10);
+  if (!background.refusal?.startsWith("This workspace's")) fail("Background runs did not count toward the workspace limit");
+  if (!(await plugin("check", { principalId: bob })).refusal) fail("The workspace limit did not refuse a new run");
+  if (!(await spend(bob, null)).alerts.some((alert) => alert.includes("no price for smoke/unpriced"))) fail("An unpriced model was not reported");
+
+  await runSql("UPDATE model_spending SET created_at = created_at - interval '1 month' WHERE provider = 'smoke' AND principal_id IS NULL");
+  if ((await plugin("check", { principalId: bob })).refusal) fail("Last month's spending still counted");
+  await setLimits({ personMonthlyLimitUsd: 100 });
+  if ((await plugin("check", { principalId: alice })).refusal) fail("Raising the limit did not let the person continue");
+
+  const { spending } = await request(baseUrl, "/api/usage/summary", { token: adminToken });
+  if (spending.spentUsd !== 10 || spending.byPerson.find((row) => row.principal_id === bob)?.unpriced_tokens !== 15) {
+    fail(`Usage summary did not report spending: ${JSON.stringify(spending)}`);
+  }
+  const cleared = await setLimits({ monthlyLimitUsd: null, personMonthlyLimitUsd: null });
+  if (cleared.settings.monthlyLimitUsd !== null) fail("Clearing a spending limit did not remove it");
 }
 
 async function runApprovalExecutionSmoke(baseUrl, internalToken, { adminToken, requesterId, approverId, suffix, runSql }) {
@@ -1662,6 +1708,10 @@ async function runSmoke(baseUrl, internalToken, options = {}) {
       SELECT '${summary.workspaceId}', NULL::uuid, id, 'openai', 'gpt-5', 2, 2, 'purge-linked-usage', 0.002, now()
       FROM expired_job
     `);
+  }
+
+  if (options.runSql && internalToken) {
+    await runSpendingLimitSmoke(baseUrl, internalToken, { adminToken, adminId: adminSlackUserId, runSql: options.runSql });
   }
 
   const settings = await request(baseUrl, "/api/settings", { token: adminToken });

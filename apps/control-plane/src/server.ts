@@ -47,6 +47,7 @@ import {
   pluginMemorySearchSchema,
   pluginMemoryWriteSchema,
   pluginPolicyCheckRequestSchema,
+  pluginSpendingRecordSchema,
   pluginSkillSearchSchema,
   pluginUserContextRequestSchema,
   scheduledWorkflowApplySchema,
@@ -70,6 +71,7 @@ import {
   type ToolPolicyRecord,
 } from "./schema.js";
 import { ensureDefaultWorkspace } from "./seed.js";
+import { recordSpending, spendingStatus, spendingSummary } from "./spending.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const publicDir = path.resolve(__dirname, "../../public");
@@ -1142,7 +1144,7 @@ async function handleGetSettings(context: RouteContext): Promise<void> {
   const workspace = await getWorkspace(state.pool);
   const allowed = await requirePermissionForWorkspace(context, workspace, { action: "settings:read", resource: "workspace" });
   if (!allowed.ok) return;
-  const settings = await state.pool.query("SELECT model_provider, model_name, retention_days FROM workspace_settings WHERE workspace_id = $1", [workspace.id]);
+  const settings = await state.pool.query("SELECT model_provider, model_name, retention_days, monthly_limit_usd::float8, person_monthly_limit_usd::float8 FROM workspace_settings WHERE workspace_id = $1", [workspace.id]);
   sendJson(res, 200, {
     companyId: workspace.company_id,
     companyName: workspace.company_name,
@@ -1157,6 +1159,8 @@ async function handleGetSettings(context: RouteContext): Promise<void> {
     modelProvider: settings.rows[0]?.model_provider ?? "openai",
     modelName: settings.rows[0]?.model_name ?? "gpt-5",
     retentionDays: settings.rows[0]?.retention_days ?? 90,
+    monthlyLimitUsd: settings.rows[0]?.monthly_limit_usd ?? null,
+    personMonthlyLimitUsd: settings.rows[0]?.person_monthly_limit_usd ?? null,
   });
 }
 
@@ -1166,10 +1170,14 @@ async function handleUpdateSettings(context: RouteContext): Promise<void> {
   const allowed = await requirePermissionForWorkspace(context, workspace, { action: "settings:update", resource: "workspace" });
   if (!allowed.ok) return;
   const input = workspaceSettingsUpdateSchema.parse(await readJson(req));
-  const currentSettings = await state.pool.query("SELECT model_provider, model_name, retention_days FROM workspace_settings WHERE workspace_id = $1", [workspace.id]);
+  const currentSettings = await state.pool.query("SELECT model_provider, model_name, retention_days, monthly_limit_usd::float8, person_monthly_limit_usd::float8 FROM workspace_settings WHERE workspace_id = $1", [workspace.id]);
   const modelProvider = input.modelProvider ?? currentSettings.rows[0]?.model_provider ?? "openai";
   const modelName = input.modelName ?? currentSettings.rows[0]?.model_name ?? "gpt-5";
   const retentionDays = input.retentionDays ?? currentSettings.rows[0]?.retention_days ?? 90;
+  const monthlyLimitUsd = input.monthlyLimitUsd === undefined ? currentSettings.rows[0]?.monthly_limit_usd ?? null : input.monthlyLimitUsd;
+  const personMonthlyLimitUsd = input.personMonthlyLimitUsd === undefined
+    ? currentSettings.rows[0]?.person_monthly_limit_usd ?? null
+    : input.personMonthlyLimitUsd;
 
   const client = await state.pool.connect();
   try {
@@ -1200,9 +1208,9 @@ async function handleUpdateSettings(context: RouteContext): Promise<void> {
     );
     await client.query(
       `UPDATE workspace_settings
-       SET model_provider = $1, model_name = $2, retention_days = $3, updated_at = now()
-       WHERE workspace_id = $4`,
-      [modelProvider, modelName, retentionDays, workspace.id],
+       SET model_provider = $1, model_name = $2, retention_days = $3, monthly_limit_usd = $4, person_monthly_limit_usd = $5, updated_at = now()
+       WHERE workspace_id = $6`,
+      [modelProvider, modelName, retentionDays, monthlyLimitUsd, personMonthlyLimitUsd, workspace.id],
     );
     let generated: GeneratedOpenClawConfig | null = null;
     if (input.modelProvider || input.modelName || input.openclawGatewayUrl || input.teamsAppId !== undefined || input.teamsTenantId !== undefined || input.msteamsWebhookPort || input.msteamsWebhookPath) {
@@ -1235,6 +1243,8 @@ async function handleUpdateSettings(context: RouteContext): Promise<void> {
         modelProvider,
         modelName,
         retentionDays,
+        monthlyLimitUsd,
+        personMonthlyLimitUsd,
       },
       config: generated ? { checksum: generated.checksum, configPath: generated.configPath } : null,
     });
@@ -2500,6 +2510,38 @@ async function handlePluginApprovalComplete({ req, res, state }: RouteContext): 
   sendJson(res, 200, { recorded });
 }
 
+async function handlePluginSpendingCheck({ req, res, state }: RouteContext): Promise<void> {
+  if (!isAuthorizedInternalRequest(req)) {
+    sendJson(res, 401, { error: "Unauthorized" });
+    return;
+  }
+  const { principalId } = z.object({ principalId: chatPrincipalIdSchema.nullable() }).parse(await readJson(req));
+  const workspace = await getWorkspace(state.pool);
+  const status = await spendingStatus(state.pool, workspace, principalId);
+  if (status.refusal) {
+    await audit(state.pool, {
+      companyId: workspace.company_id,
+      workspaceId: workspace.id,
+      ...principalAuditIds(resolvePluginPrincipal(principalId)),
+      eventType: "spending.run_refused",
+      resourceType: "spending_limit",
+      outcome: "deny",
+    });
+  }
+  sendJson(res, 200, status);
+}
+
+async function handlePluginSpendingRecord({ req, res, state }: RouteContext): Promise<void> {
+  if (!isAuthorizedInternalRequest(req)) {
+    sendJson(res, 401, { error: "Unauthorized" });
+    return;
+  }
+  const input = pluginSpendingRecordSchema.parse(await readJson(req));
+  const workspace = await getWorkspace(state.pool);
+  await recordSpending(state.pool, workspace.id, input);
+  sendJson(res, 200, await spendingStatus(state.pool, workspace, input.principalId));
+}
+
 async function findChatUser(db: Queryable, companyId: string, principal: ChatPrincipal): Promise<{ id: string; teams_aad_user_id: string | null } | null> {
   const column = principal.platform === "slack" ? "slack_user_id" : "teams_aad_user_id";
   const result = await db.query(
@@ -3223,6 +3265,7 @@ async function handleUsageSummary(context: RouteContext): Promise<void> {
     byTool: byTool.rows,
     byDay: byDay.rows,
     byUser: byUser.rows,
+    spending: await spendingSummary(state.pool, workspace.id),
   });
 }
 
@@ -4361,6 +4404,8 @@ async function route(context: RouteContext): Promise<void> {
   if (req.method === "POST" && url.pathname === "/internal/plugin/approvals/decision") return handlePluginApprovalDecision(context);
   if (req.method === "POST" && url.pathname === "/internal/plugin/approvals/claim") return handlePluginApprovalClaim(context);
   if (req.method === "POST" && url.pathname === "/internal/plugin/approvals/complete") return handlePluginApprovalComplete(context);
+  if (req.method === "POST" && url.pathname === "/internal/plugin/spending/check") return handlePluginSpendingCheck(context);
+  if (req.method === "POST" && url.pathname === "/internal/plugin/spending/record") return handlePluginSpendingRecord(context);
   if (req.method === "POST" && url.pathname === "/internal/plugin/pipedream/apps") return handlePluginPipedreamSearchApps(context);
   if (req.method === "POST" && url.pathname === "/internal/plugin/pipedream/connect-token") return handlePluginPipedreamConnectToken(context);
   if (req.method === "POST" && url.pathname === "/internal/plugin/pipedream/accounts") return handlePluginPipedreamAccounts(context);

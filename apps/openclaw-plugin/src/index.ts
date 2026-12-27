@@ -4,6 +4,7 @@ import { Type } from "typebox";
 import { APPROVAL_NAMESPACE, createApprovalRunner, handleApprovalClick, renderChatPayload, type ApprovalDependencies } from "./approvals.js";
 import { createOperantClient, type OperantClient } from "./operant-client.js";
 import { createMemorySearchTool, createMemoryWriteTool, createSkillsSearchTool } from "./memory/tools.js";
+import { createSpendingGuard } from "./spending.js";
 import { createPipedreamClient, type PipedreamClient } from "./pipedream/client.js";
 import {
   createPipedreamConnectAppTool,
@@ -81,6 +82,25 @@ export default definePluginEntry({
     }
     const operantClient = createOperantClient({ baseUrl: env.operantBaseUrl, token: env.operantInternalToken });
 
+    const log = (message: string) => api.logger.warn(`[operant-plugin] ${message}`);
+    const send: ApprovalDependencies["send"] = async (origin, message) => {
+      const result = await sendDurableMessageBatch({
+        cfg: api.runtime.config.current() as OpenClawConfig,
+        channel: origin.channel as Parameters<typeof sendDurableMessageBatch>[0]["channel"],
+        to: origin.to,
+        accountId: origin.accountId,
+        threadId: origin.threadId,
+        payloads: [renderChatPayload(origin.channel, message)],
+      });
+      if (result.status === "failed" || result.status === "partial_failed") throw result.error;
+      if (result.status === "suppressed") throw new Error(result.reason);
+    };
+
+    const spending = createSpendingGuard({ operantClient, send, log });
+    api.on("before_agent_run", (_event, ctx) => spending.beforeRun(ctx.senderId ?? null));
+    // These events also carry the conversation. Only the counts and the price are read.
+    api.on("llm_output", ({ provider, model, usage }, ctx) => spending.afterRun(ctx.senderId ?? null, { provider, model, usage }));
+
     // Memory and skills tools only need the Operant base env, so register them before
     // the Pipedream wiring check (which may short-circuit the rest of registration).
     const memoryDeps = (ctx: { requesterSenderId?: string }) => ({
@@ -114,25 +134,14 @@ export default definePluginEntry({
     const approvals: ApprovalDependencies = {
       operantClient,
       pipedreamClient: pipedream.pipedreamClient,
-      send: async (origin, message) => {
-        const result = await sendDurableMessageBatch({
-          cfg: api.runtime.config.current() as OpenClawConfig,
-          channel: origin.channel as Parameters<typeof sendDurableMessageBatch>[0]["channel"],
-          to: origin.to,
-          accountId: origin.accountId,
-          threadId: origin.threadId,
-          payloads: [renderChatPayload(origin.channel, message)],
-        });
-        if (result.status === "failed" || result.status === "partial_failed") throw result.error;
-        if (result.status === "suppressed") throw new Error(result.reason);
-      },
+      send,
       notifyAgent: (sessionKey, text) => void api.runtime.system.enqueueSystemEvent(text, { sessionKey }),
-      log: (message) => api.logger.warn(`[operant-plugin] ${message}`),
+      log,
     };
     api.registerTool((ctx) => createPipedreamRunActionTool({
       ...factoryDeps(ctx),
-      send: approvals.send,
-      log: approvals.log,
+      send,
+      log,
       origin: ctx.deliveryContext?.channel && ctx.deliveryContext.to
         ? {
             channel: ctx.deliveryContext.channel,

@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import type { Database } from "../src/db.js";
+import { cronAddArgs } from "../src/openclaw-ops.js";
 import { isValidCronExpression, isValidEveryDuration, scheduledWorkflowCreateSchema } from "../src/schema.js";
 import { createHttpServer, type ServerState } from "../src/server.js";
 
@@ -676,4 +677,22 @@ test("DELETE /api/workflows/:id retains the row (does not orphan the job) when g
       assert.match(String(updates[0][1]), /\S/);
     });
   });
+});
+
+test("cron delivery names the chat platform and the destination separately", () => {
+  const delivery = (channel: string) => {
+    const args = cronAddArgs({ name: "x", scheduleKind: "every", scheduleExpression: "1h", channel, message: "hi" });
+    return args.slice(args.indexOf("--channel"), args.indexOf("--announce"));
+  };
+  assert.deepEqual(delivery("C0123ABCD"), ["--channel", "slack", "--to", "channel:C0123ABCD"]);
+  assert.deepEqual(delivery("U0123ABCD"), ["--channel", "slack", "--to", "user:U0123ABCD"]);
+  assert.deepEqual(delivery("19:abc@thread.tacv2"), ["--channel", "msteams", "--to", "conversation:19:abc@thread.tacv2"]);
+  assert.deepEqual(delivery("last"), ["--channel", "last"]);
+});
+
+test("workflow targets must be a chat id OpenClaw can deliver to", () => {
+  const accepts = (targetChannel: string) =>
+    scheduledWorkflowCreateSchema.safeParse({ name: "x", scheduleKind: "every", scheduleExpression: "1h", targetChannel, message: "hi" }).success;
+  for (const target of ["C0123ABCD", "U0123ABCD", "19:abc@thread.tacv2", "last"]) assert.equal(accepts(target), true, target);
+  for (const target of ["general", "slack", "#general"]) assert.equal(accepts(target), false, target);
 });

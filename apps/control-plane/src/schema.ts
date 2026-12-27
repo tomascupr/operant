@@ -331,9 +331,9 @@ export const scheduleKindSchema = z.enum(["cron", "every"]);
 const workflowNameSchema = z.string().trim().min(1).max(120)
   .regex(/^[A-Za-z0-9 _.:/-]+$/, "Use only letters, numbers, spaces, or _ . : / -");
 const workflowDescriptionSchema = z.string().trim().max(280);
-// Delivery target: an OpenClaw channel id or the literal "last" (most-recent chat).
+// Delivery target: a Slack id, a Teams conversation id, or the literal "last" (most-recent chat).
 const workflowChannelSchema = z.string().trim().min(1).max(256)
-  .regex(/^[A-Za-z0-9_.:@=/-]+$/, "Use a channel id or 'last'");
+  .regex(/^(last|[CDGUW][A-Z0-9]+|(19|a):[A-Za-z0-9_.:@=/-]+)$/, "Use a Slack channel or member ID, a Teams conversation ID, or 'last'");
 const workflowMessageSchema = z.string().trim().min(1).max(4000);
 const workflowTimezoneSchema = z.string().trim().min(1).max(64)
   .regex(/^[A-Za-z0-9_+\-/:]+$/, "Use an IANA timezone, e.g. Europe/Prague");

@@ -342,6 +342,11 @@ export function generateOpenClawConfig(input: OpenClawConfigInput): Record<strin
         sandbox: compileSandbox(input),
       },
     },
+    // OpenClaw's default puts every direct message in one shared session, so one
+    // person's private conversation would be context for the next person's.
+    session: {
+      dmScope: "per-channel-peer",
+    },
     tools: {
       alsoAllow: toolExposure.alsoAllow,
       deny: toolExposure.deny,

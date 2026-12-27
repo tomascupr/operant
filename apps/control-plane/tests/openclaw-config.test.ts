@@ -120,6 +120,7 @@ test("generates Slack Socket Mode config with SecretRefs, policy, and safe gatew
   assert.deepEqual(config.agents.defaults.sandbox, {
     mode: "off",
   });
+  assert.deepEqual(config.session, { dmScope: "per-channel-peer" });
   assert.deepEqual(config.tools.elevated, {
     enabled: false,
     allowFrom: {

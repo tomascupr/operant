@@ -4,6 +4,8 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { z, ZodError } from "zod";
+import { decideApproval } from "./approvals.js";
+import { audit, type Queryable } from "./audit.js";
 import { createSessionToken, hashSessionToken, readBearerToken } from "./auth.js";
 import { createRateLimiter } from "./rate-limit.js";
 import { createPool, runMigrations, type Database } from "./db.js";
@@ -32,6 +34,7 @@ import { redactRecordForPersistence } from "./redaction.js";
 import { applyRetentionPurge, applyRetentionWipe, buildRetentionExport, retentionWipeScopes } from "./retention.js";
 import { decryptSecret, encryptSecret, parseMasterKey } from "./secrets.js";
 import {
+  approvalDecisionStatusSchema,
   chatPlatforms,
   chatPrincipalIdSchema,
   credentialInputSchema,
@@ -119,8 +122,6 @@ export type ServerState = {
   pool: Database;
   masterKey: Buffer;
 };
-
-type Queryable = Pick<Database, "query">;
 
 type RouteContext = {
   req: IncomingMessage;
@@ -330,36 +331,6 @@ async function getWorkspace(pool: Database) {
   return workspace.rows[0];
 }
 
-async function audit(pool: Queryable, input: {
-  companyId?: string;
-  workspaceId?: string;
-  actorUserId?: string | null;
-  actorSlackUserId?: string | null;
-  actorTeamsAadUserId?: string | null;
-  eventType: string;
-  resourceType: string;
-  resourceId?: string;
-  outcome?: string;
-  metadata?: Record<string, unknown>;
-}) {
-  await pool.query(
-    `INSERT INTO audit_logs (company_id, workspace_id, actor_user_id, actor_slack_user_id, actor_teams_aad_user_id, event_type, resource_type, resource_id, outcome, metadata)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)`,
-    [
-      input.companyId ?? null,
-      input.workspaceId ?? null,
-      input.actorUserId ?? null,
-      input.actorSlackUserId ?? null,
-      input.actorTeamsAadUserId ?? null,
-      input.eventType,
-      input.resourceType,
-      input.resourceId ?? null,
-      input.outcome ?? "success",
-      redactRecordForPersistence(input.metadata ?? {}),
-    ],
-  );
-}
-
 // The plugin sends the active chat user's raw principal id; resolve which platform it
 // belongs to by shape (Teams AAD ids are UUIDs, Slack ids are not) so policy and audit
 // attribute it correctly instead of treating every principal as a Slack user.
@@ -432,6 +403,14 @@ function actorChatPrincipals(slackUserId: string | null, teamsAadUserId: string 
   if (slackUserId) principals.push({ platform: "slack", principalId: slackUserId });
   if (teamsAadUserId) principals.push({ platform: "msteams", principalId: teamsAadUserId });
   return principals;
+}
+
+// Put the platform the actor is using first, so a dual-linked approver's decision
+// attributes to the active chat platform.
+function principalTags(principals: ChatPrincipal[], activePlatform: ChatPlatform | null): string[] {
+  return [...principals]
+    .sort((a, b) => Number(b.platform === activePlatform) - Number(a.platform === activePlatform))
+    .map((principal) => `${principal.platform}:${principal.principalId}`);
 }
 
 function sessionTokenFromRequest(req: IncomingMessage): string | null {
@@ -4011,189 +3990,19 @@ async function handleApprovalDecision(context: RouteContext): Promise<void> {
     sendJson(res, 400, { error: "Invalid approval id" });
     return;
   }
-  const id = idResult.data;
-  const body = z.object({ status: z.enum(["approved", "denied"]) }).parse(await readJson(req));
-  const client = await state.pool.connect();
-  try {
-    await client.query("BEGIN");
-    const pending = await client.query(
-      `SELECT payload
-       FROM approvals
-       WHERE id = $1 AND workspace_id = $2 AND status = 'pending'
-       LIMIT 1
-       FOR UPDATE`,
-      [id, workspace.id],
-    );
-    if (!pending.rowCount) {
-      await client.query("COMMIT");
-      sendJson(res, 404, { error: "Pending approval not found" });
-      return;
-    }
-    const approvalRequirement = pending.rows[0]?.payload?.operantApproval ?? {};
-    const requiredSlackApprovers = Array.isArray(approvalRequirement.approverSlackUserIds)
-      ? Array.from(new Set(approvalRequirement.approverSlackUserIds.filter((value: unknown): value is string => typeof value === "string" && value.length > 0)))
-      : [];
-    const requiredTeamsApprovers = Array.isArray(approvalRequirement.approverTeamsUserIds)
-      ? Array.from(new Set(approvalRequirement.approverTeamsUserIds.filter((value: unknown): value is string => typeof value === "string" && value.length > 0)))
-      : [];
-    const requiredApprovers = [
-      ...requiredSlackApprovers.map((value) => `slack:${value}`),
-      ...requiredTeamsApprovers.map((value) => `msteams:${value}`),
-    ];
-    const minApprovals = Math.max(1, Number.isInteger(Number(approvalRequirement.minApprovals)) ? Number(approvalRequirement.minApprovals) : 1);
-    const actorSlackUserId = allowed.actorSlackUserId;
-    const actorTeamsAadUserId = allowed.actorTeamsAadUserId;
-    // Prefer the principal for the platform the session was minted on so a
-    // dual-linked approver's decision attributes to the active chat platform.
-    const orderedPrincipals = [...allowed.actorChatPrincipals].sort((a, b) => {
-      if (a.platform === allowed.actorChatPlatform) return -1;
-      if (b.platform === allowed.actorChatPlatform) return 1;
-      return 0;
-    });
-    const actorPrincipals = orderedPrincipals.map((p) => `${p.platform}:${p.principalId}`);
-    const actorPrincipal = actorPrincipals.find((tag) => requiredApprovers.includes(tag))
-      ?? (allowed.actorChatPlatform && allowed.actorPrincipalId ? `${allowed.actorChatPlatform}:${allowed.actorPrincipalId}` : null);
-    if (requiredApprovers.length < 1 || minApprovals > requiredApprovers.length) {
-      await audit(client, {
-        companyId: workspace.company_id,
-        workspaceId: workspace.id,
-        actorUserId: allowed.actorUserId,
-        eventType: "approval.decision_denied",
-        resourceType: "approval",
-        resourceId: id,
-        outcome: "deny",
-        metadata: { reason: "invalid_approval_requirement", requiredApprovers, minApprovals, actorSlackUserId, actorTeamsAadUserId, actorPrincipal, actorPrincipals },
-      });
-      await client.query("COMMIT");
-      sendJson(res, 409, { error: "Approval is missing a valid configured approver requirement", requiredApprovers, minApprovals });
-      return;
-    }
-    const matchingPrincipal = actorPrincipals.find((tag) => requiredApprovers.includes(tag));
-    if (!matchingPrincipal) {
-      await audit(client, {
-        companyId: workspace.company_id,
-        workspaceId: workspace.id,
-        actorUserId: allowed.actorUserId,
-        eventType: "approval.decision_denied",
-        resourceType: "approval",
-        resourceId: id,
-        outcome: "deny",
-        metadata: { requiredApprovers, actorSlackUserId, actorTeamsAadUserId, actorPrincipal, actorPrincipals },
-      });
-      await client.query("COMMIT");
-      sendJson(res, 403, { error: "Approval decision requires a configured approver", requiredApprovers });
-      return;
-    }
-    const existingDecision = await client.query(
-      `SELECT status
-       FROM approval_decisions
-       WHERE approval_id = $1 AND workspace_id = $2 AND decided_by_user_id = $3
-       LIMIT 1`,
-      [id, workspace.id, allowed.actorUserId],
-    );
-    if (existingDecision.rowCount) {
-      await audit(client, {
-        companyId: workspace.company_id,
-        workspaceId: workspace.id,
-        actorUserId: allowed.actorUserId,
-        eventType: "approval.decision_denied",
-        resourceType: "approval",
-        resourceId: id,
-        outcome: "deny",
-        metadata: { reason: "duplicate_decision", existingStatus: existingDecision.rows[0].status, actorSlackUserId, actorTeamsAadUserId, actorPrincipal },
-      });
-      await client.query("COMMIT");
-      sendJson(res, 409, { error: "Approval decision already recorded", status: existingDecision.rows[0].status });
-      return;
-    }
-
-    await client.query(
-      `INSERT INTO approval_decisions (workspace_id, approval_id, decided_by_user_id, status)
-       VALUES ($1, $2, $3, $4)
-       ON CONFLICT (approval_id, decided_by_user_id)
-       DO NOTHING`,
-      [workspace.id, id, allowed.actorUserId, body.status],
-    );
-
-    if (body.status === "denied") {
-      const result = await client.query(
-        `UPDATE approvals
-         SET status = 'denied', decided_by_user_id = $3, decided_at = now()
-         WHERE id = $1 AND workspace_id = $2 AND status = 'pending'
-         RETURNING id, workspace_id, requested_by_user_id, status, action, resource, payload, decided_by_user_id, decided_at, created_at`,
-        [id, workspace.id, allowed.actorUserId],
-      );
-      await audit(client, {
-        companyId: workspace.company_id,
-        workspaceId: workspace.id,
-        actorUserId: allowed.actorUserId,
-        eventType: "approval.denied",
-        resourceType: "approval",
-        resourceId: id,
-        metadata: { actorSlackUserId, actorTeamsAadUserId, actorPrincipal },
-      });
-      await client.query("COMMIT");
-      sendJson(res, 200, {
-        ...result.rows[0],
-        approvalDecision: { status: "denied", approvalsReceived: 0, minApprovals },
-      });
-      return;
-    }
-
-    const approvedDecisions = await client.query(
-      `SELECT count(DISTINCT decided_by_user_id)::int AS approvals_received
-       FROM approval_decisions
-       WHERE approval_id = $1 AND workspace_id = $2 AND status = 'approved'`,
-      [id, workspace.id],
-    );
-    const approvalsReceived = approvedDecisions.rows[0]?.approvals_received ?? 0;
-    let result;
-    if (approvalsReceived >= minApprovals) {
-      result = await client.query(
-        `UPDATE approvals
-         SET status = 'approved', decided_by_user_id = $3, decided_at = now()
-         WHERE id = $1 AND workspace_id = $2 AND status = 'pending'
-         RETURNING id, workspace_id, requested_by_user_id, status, action, resource, payload, decided_by_user_id, decided_at, created_at`,
-        [id, workspace.id, allowed.actorUserId],
-      );
-      await audit(client, {
-        companyId: workspace.company_id,
-        workspaceId: workspace.id,
-        actorUserId: allowed.actorUserId,
-        eventType: "approval.approved",
-        resourceType: "approval",
-        resourceId: id,
-        metadata: { approvalsReceived, minApprovals, actorSlackUserId, actorTeamsAadUserId, actorPrincipal },
-      });
-    } else {
-      result = await client.query(
-        `SELECT id, workspace_id, requested_by_user_id, status, action, resource, payload, decided_by_user_id, decided_at, created_at
-         FROM approvals
-         WHERE id = $1 AND workspace_id = $2 AND status = 'pending'
-         LIMIT 1`,
-        [id, workspace.id],
-      );
-      await audit(client, {
-        companyId: workspace.company_id,
-        workspaceId: workspace.id,
-        actorUserId: allowed.actorUserId,
-        eventType: "approval.approval_recorded",
-        resourceType: "approval",
-        resourceId: id,
-        metadata: { approvalsReceived, minApprovals, actorSlackUserId, actorTeamsAadUserId, actorPrincipal },
-      });
-    }
-    await client.query("COMMIT");
-    sendJson(res, 200, {
-      ...result.rows[0],
-      approvalDecision: { status: "approved", approvalsReceived, minApprovals },
-    });
-  } catch (error) {
-    await client.query("ROLLBACK").catch(() => {});
-    throw error;
-  } finally {
-    client.release();
-  }
+  const body = z.object({ status: approvalDecisionStatusSchema }).parse(await readJson(req));
+  const result = await decideApproval(state.pool, {
+    workspace,
+    approvalId: idResult.data,
+    status: body.status,
+    actor: {
+      userId: allowed.actorUserId,
+      slackUserId: allowed.actorSlackUserId,
+      teamsAadUserId: allowed.actorTeamsAadUserId,
+      principals: principalTags(allowed.actorChatPrincipals, allowed.actorChatPlatform),
+    },
+  });
+  sendJson(res, result.statusCode, result.body);
 }
 
 async function handleExport(context: RouteContext): Promise<void> {

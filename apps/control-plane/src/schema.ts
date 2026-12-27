@@ -218,6 +218,8 @@ export const pluginUserContextRequestSchema = z.object({
 
 export type PluginUserContextRequest = z.infer<typeof pluginUserContextRequestSchema>;
 
+export const approvalDecisionStatusSchema = z.enum(["approved", "denied"]);
+
 export const pluginPolicyCheckRequestSchema = z.object({
   principalId: chatPrincipalIdSchema.nullable(),
   tool: policyIdentifierSchema,

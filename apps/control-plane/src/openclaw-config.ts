@@ -112,6 +112,9 @@ const OPERANT_PLUGIN_TOOLS = [
   "operant_memory_write",
   "operant_memory_search",
   "operant_skills_search",
+  "pipedream_search_apps",
+  "pipedream_connect_app",
+  "pipedream_list_connections",
   "pipedream_list_actions",
   "pipedream_run_action",
 ] as const;

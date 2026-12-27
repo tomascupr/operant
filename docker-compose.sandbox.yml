@@ -10,12 +10,12 @@ services:
       OPERANT_OPENCLAW_SANDBOX_MODE: docker
 
   openclaw-gateway:
-    image: operant-openclaw-sandbox:${OPENCLAW_VERSION:-2026.5.18}
+    image: operant-openclaw-sandbox:${OPENCLAW_VERSION:-2026.12.22}
     build:
       context: .
       dockerfile: deploy/openclaw/Dockerfile.sandbox
       args:
-        OPENCLAW_VERSION: ${OPENCLAW_VERSION:-2026.5.18}
+        OPENCLAW_VERSION: ${OPENCLAW_VERSION:-2026.12.22}
         DOCKER_CLI_VERSION: ${DOCKER_CLI_VERSION:-29.4.3}
     group_add:
       - ${OPENCLAW_DOCKER_GID:-991}

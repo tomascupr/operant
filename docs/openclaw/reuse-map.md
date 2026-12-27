@@ -1,6 +1,6 @@
 # OpenClaw Feature Reuse Map
 
-Research date: 2026-05-14. Local OpenClaw CLI: `2026.5.7 (eeef486)`. Default deployment pin refreshed to OpenClaw `2026.5.12` on 2026-05-15.
+Research date: 2026-05-14. Local OpenClaw CLI: `2026.5.7 (eeef486)`. Default deployment pin refreshed to OpenClaw `2026.12.22` on 2026-12-27.
 
 Sources:
 
@@ -96,8 +96,7 @@ Operant generates:
         "command": "/operant/openclaw/operant-secret-resolver",
         "args": ["/operant/openclaw/operant-secret-resolver.mjs"],
         "passEnv": ["OPERANT_CONTROL_PLANE_URL", "OPERANT_INTERNAL_TOKEN"],
-        "jsonOnly": true,
-        "allowSymlinkCommand": false
+        "jsonOnly": true
       }
     },
     "defaults": { "exec": "operant" }

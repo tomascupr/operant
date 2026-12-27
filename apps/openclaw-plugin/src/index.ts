@@ -1,5 +1,5 @@
 import { definePluginEntry, jsonResult, type OpenClawConfig } from "openclaw/plugin-sdk/core";
-import { sendDurableMessageBatch } from "openclaw/plugin-sdk/channel-message-runtime";
+import { sendDurableMessageBatch } from "openclaw/plugin-sdk/channel-outbound";
 import { Type } from "typebox";
 import { APPROVAL_NAMESPACE, createApprovalRunner, handleApprovalClick, renderChatPayload, type ApprovalDependencies } from "./approvals.js";
 import { createOperantClient, type OperantClient } from "./operant-client.js";

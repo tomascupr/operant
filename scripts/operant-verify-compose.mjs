@@ -80,7 +80,7 @@ const dockerfileRejectChecks = [
 
 const gatewayDockerfileChecks = [
   ["gateway image extends pinned OpenClaw image", /FROM ghcr\.io\/openclaw\/openclaw:\$\{OPENCLAW_VERSION\}/],
-  ["gateway image redeclares OpenClaw version arg", /ARG OPENCLAW_VERSION=2026\.5\.\d+/],
+  ["gateway image redeclares OpenClaw version arg", /ARG OPENCLAW_VERSION=2026\.12\.\d+/],
   ["gateway image prepares channel plugin package dir", /mkdir -p \/usr\/local\/share\/operant\/openclaw\/plugins/],
   ["gateway image copies channel plugin bootstrap", /COPY deploy\/openclaw\/ensure-channel-plugins\.sh \/usr\/local\/bin\/operant-ensure-channel-plugins/],
   ["gateway image packs OpenClaw Slack plugin", /npm pack --pack-destination \/usr\/local\/share\/operant\/openclaw\/plugins @openclaw\/slack@\$\{OPENCLAW_VERSION\}/],
@@ -113,7 +113,7 @@ const sandboxOverlayChecks = [
 
 const sandboxDockerfileChecks = [
   ["sandbox image extends pinned OpenClaw image", /FROM ghcr\.io\/openclaw\/openclaw:\$\{OPENCLAW_VERSION\}/],
-  ["sandbox image redeclares OpenClaw version arg", /ARG OPENCLAW_VERSION=2026\.5\.\d+/],
+  ["sandbox image redeclares OpenClaw version arg", /ARG OPENCLAW_VERSION=2026\.12\.\d+/],
   ["sandbox image pins Docker CLI version", /ARG DOCKER_CLI_VERSION=29\.4\.3/],
   ["sandbox image downloads static Docker CLI", /download\.docker\.com\/linux\/static\/stable\/\$\{docker_arch\}\/docker-\$\{DOCKER_CLI_VERSION\}\.tgz/],
   ["sandbox image installs Docker CLI binary", /install -m 0755 \/tmp\/docker\/docker \/usr\/local\/bin\/docker/],

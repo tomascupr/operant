@@ -98,7 +98,6 @@ test("generates Slack Socket Mode config with SecretRefs, policy, and safe gatew
     args: ["/operant/openclaw/operant-secret-resolver.mjs"],
     passEnv: ["OPERANT_CONTROL_PLANE_URL", "OPERANT_INTERNAL_TOKEN"],
     jsonOnly: true,
-    allowSymlinkCommand: false,
     trustedDirs: ["/operant/openclaw"],
   });
   assert.equal(config.secrets.defaults.exec, "operant");
@@ -128,8 +127,7 @@ test("generates Slack Socket Mode config with SecretRefs, policy, and safe gatew
     },
   });
   assert.deepEqual(config.commands.ownerAllowFrom, ["slack:U1", "slack:U3"]);
-  assert.deepEqual(config.plugins.allow, ["slack", "operant"]);
-  assert.equal(config.plugins.bundledDiscovery, "compat");
+  assert.deepEqual(config.plugins.allow, ["slack", "operant", "openai"]);
   assert.deepEqual(config.plugins.entries.slack, {
     enabled: true,
   });
@@ -161,8 +159,8 @@ test("generates Slack Socket Mode config with SecretRefs, policy, and safe gatew
     historyScope: "thread",
     inheritParent: false,
     initialHistoryLimit: 20,
-    requireExplicitMention: false,
   });
+  assert.deepEqual(config.channels.slack.implicitMentions, { threadParticipation: true });
   assert.deepEqual(config.channels.slack.streaming, {
     mode: "progress",
     progress: {
@@ -170,9 +168,6 @@ test("generates Slack Socket Mode config with SecretRefs, policy, and safe gatew
       toolProgress: true,
       commandText: "status",
     },
-  });
-  assert.deepEqual(config.channels.slack.capabilities, {
-    interactiveReplies: true,
   });
   assert.equal(config.channels.slack.channels.C1.requireMention, true);
   assert.deepEqual(config.channels.slack.channels.C1.users, ["U1"]);
@@ -187,7 +182,7 @@ test("generates Slack Socket Mode config with SecretRefs, policy, and safe gatew
   assert.deepEqual(config.tools.deny, ["filesystem:write"]);
   assert.equal(JSON.stringify(config.tools).includes("gh"), false);
   assert.equal(JSON.stringify(config.tools).includes("exec:shell"), false);
-  assert.equal(config.logging.redactSensitive, "tools");
+  assert.equal(config.meta.migrations.skillWorkshopPlugin, true);
   assert.equal(JSON.stringify(config).includes("xoxb-"), false);
   assert.equal(JSON.stringify(config).includes("xapp-"), false);
 });
@@ -299,9 +294,8 @@ test("generates mixed Slack and Teams channel config with Teams SecretRefs", () 
     ],
   })) as any;
 
-  // operant plugin is always present and bundledDiscovery is preserved
-  assert.deepEqual(config.plugins.allow, ["slack", "msteams", "operant"]);
-  assert.equal(config.plugins.bundledDiscovery, "compat");
+  // operant plugin is always present
+  assert.deepEqual(config.plugins.allow, ["slack", "msteams", "operant", "openai"]);
   assert.deepEqual(config.plugins.entries.msteams, { enabled: true });
   assert.deepEqual(config.plugins.entries.operant, { enabled: true });
   // Slack channel config unchanged when Slack is configured
@@ -338,7 +332,7 @@ test("does not emit Teams channel config until the app password SecretRef exists
     teamsAppPasswordConfigured: false,
   })) as any;
 
-  assert.deepEqual(config.plugins.allow, ["slack", "operant"]);
+  assert.deepEqual(config.plugins.allow, ["slack", "operant", "openai"]);
   assert.equal(config.plugins.entries.msteams, undefined);
   assert.equal(config.channels.msteams, undefined);
 });
@@ -352,8 +346,7 @@ test("keeps the operant plugin when only Teams is configured", () => {
     teamsAppPasswordConfigured: true,
   })) as any;
 
-  assert.deepEqual(config.plugins.allow, ["msteams", "operant"]);
-  assert.equal(config.plugins.bundledDiscovery, "compat");
+  assert.deepEqual(config.plugins.allow, ["msteams", "operant", "openai"]);
   assert.deepEqual(config.plugins.entries.operant, { enabled: true });
   assert.equal(config.channels.slack, undefined);
   assert.equal(config.channels.msteams.enabled, true);

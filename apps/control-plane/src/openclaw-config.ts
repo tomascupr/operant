@@ -161,11 +161,10 @@ function compilePlugins(input: OpenClawConfigInput) {
   }
   allow.push("operant");
   entries.operant = { enabled: true };
-  return {
-    allow,
-    bundledDiscovery: "compat",
-    entries,
-  };
+  // Model providers are bundled plugins, and the allowlist applies to them too.
+  allow.push(input.modelProvider);
+  entries[input.modelProvider] = { enabled: true };
+  return { allow, entries };
 }
 
 const providerBaseUrls: Record<string, string> = {
@@ -233,7 +232,9 @@ export function generateOpenClawConfig(input: OpenClawConfigInput): Record<strin
         historyScope: "thread",
         inheritParent: false,
         initialHistoryLimit: 20,
-        requireExplicitMention: false,
+      },
+      implicitMentions: {
+        threadParticipation: true,
       },
       streaming: {
         mode: "progress",
@@ -248,9 +249,6 @@ export function generateOpenClawConfig(input: OpenClawConfigInput): Record<strin
         enabled: uniqueSlackApprovers.length > 0,
         approvers: uniqueSlackApprovers,
         target: "both",
-      },
-      capabilities: {
-        interactiveReplies: true,
       },
     };
   }
@@ -321,7 +319,6 @@ export function generateOpenClawConfig(input: OpenClawConfigInput): Record<strin
           args: [input.secretResolverScript],
           passEnv: ["OPERANT_CONTROL_PLANE_URL", "OPERANT_INTERNAL_TOKEN"],
           jsonOnly: true,
-          allowSymlinkCommand: false,
           trustedDirs: ["/operant/openclaw"],
         },
       },
@@ -363,15 +360,15 @@ export function generateOpenClawConfig(input: OpenClawConfigInput): Record<strin
         ...uniqueTeamsApprovers.map((id) => `msteams:${id}`),
       ],
     },
-    plugins: {
-      allow: plugins.allow,
-      bundledDiscovery: plugins.bundledDiscovery,
-      entries: plugins.entries,
+    // Skill Workshop lets the agent write skills that load for everyone. Without
+    // this marker OpenClaw adds it to our plugin allowlist by itself.
+    meta: {
+      migrations: {
+        skillWorkshopPlugin: true,
+      },
     },
+    plugins,
     channels: generatedChannels,
-    logging: {
-      redactSensitive: "tools",
-    },
   };
 }
 

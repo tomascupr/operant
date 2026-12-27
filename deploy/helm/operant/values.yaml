@@ -15,7 +15,7 @@ controlPlane:
 openclaw:
   image:
     repository: ghcr.io/openclaw/openclaw
-    tag: "2026.5.12"
+    tag: "2026.12.22"
   port: 18789
   service:
     enabled: false

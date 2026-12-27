@@ -34,7 +34,7 @@ services:
       context: .
       dockerfile: apps/control-plane/Dockerfile
       args:
-        OPENCLAW_VERSION: ${OPENCLAW_VERSION:-2026.5.18}
+        OPENCLAW_VERSION: ${OPENCLAW_VERSION:-2026.12.22}
     environment:
       DATABASE_URL: ${DATABASE_URL:?set DATABASE_URL in .env}
       REDIS_URL: ${REDIS_URL:-redis://redis:6379/0}
@@ -73,14 +73,15 @@ services:
       retries: 20
 
   openclaw-gateway:
-    image: operant-openclaw-gateway:${OPENCLAW_VERSION:-2026.5.18}
+    image: operant-openclaw-gateway:${OPENCLAW_VERSION:-2026.12.22}
     build:
       context: .
       dockerfile: deploy/openclaw/Dockerfile.gateway
       args:
-        OPENCLAW_VERSION: ${OPENCLAW_VERSION:-2026.5.18}
+        OPENCLAW_VERSION: ${OPENCLAW_VERSION:-2026.12.22}
     environment:
       OPENCLAW_CONFIG_PATH: /operant/openclaw/openclaw.json
+      OPENCLAW_CONFIG_READONLY: "1"
       OPENCLAW_STATE_DIR: /home/node/.openclaw
       OPENCLAW_GATEWAY_TOKEN: ${OPENCLAW_GATEWAY_TOKEN:?set OPENCLAW_GATEWAY_TOKEN in .env}
       OPERANT_CONTROL_PLANE_URL: http://policy-audit:8080

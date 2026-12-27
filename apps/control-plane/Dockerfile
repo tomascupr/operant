@@ -20,7 +20,7 @@ FROM node:24-alpine AS runner
 WORKDIR /app
 ENV NODE_ENV=production
 ENV HOME=/home/node
-ARG OPENCLAW_VERSION=2026.5.18
+ARG OPENCLAW_VERSION=2026.12.22
 RUN corepack enable
 RUN apk add --no-cache libstdc++ \
   && apk add --no-cache --virtual .openclaw-build-deps python3 make g++ \

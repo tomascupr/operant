@@ -1,4 +1,4 @@
-ARG OPENCLAW_VERSION=2026.5.18
+ARG OPENCLAW_VERSION=2026.12.22
 
 FROM node:24-alpine AS plugin-build
 WORKDIR /build
@@ -12,7 +12,7 @@ RUN mkdir -p /build/packed && cd apps/openclaw-plugin && npm pack --pack-destina
 
 FROM ghcr.io/openclaw/openclaw:${OPENCLAW_VERSION}
 
-ARG OPENCLAW_VERSION=2026.5.18
+ARG OPENCLAW_VERSION=2026.12.22
 USER root
 RUN mkdir -p /usr/local/share/operant/openclaw/plugins \
   && chown -R node:node /usr/local/share/operant/openclaw

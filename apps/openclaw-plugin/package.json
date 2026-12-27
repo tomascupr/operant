@@ -25,11 +25,11 @@
     "typebox": "1.1.38"
   },
   "peerDependencies": {
-    "openclaw": "2026.5.12"
+    "openclaw": "2026.12.22"
   },
   "devDependencies": {
     "@types/node": "^24.10.0",
-    "openclaw": "2026.5.12",
+    "openclaw": "2026.12.22",
     "typescript": "^5.9.3"
   }
 }

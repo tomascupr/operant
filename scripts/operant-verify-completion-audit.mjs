@@ -390,9 +390,9 @@ async function writeSmokeReport(file, evidenceInputs, sandbox = false, overrides
     {
       status: "pass",
       name: "OpenClaw status",
-      detail: "2026.5.18; gateway reachable; session default model: gpt-5; status scope-limited: missing scope: operator.read",
+      detail: "2026.12.22; gateway reachable; session default model: gpt-5; status scope-limited: missing scope: operator.read",
       evidence: {
-        runtimeVersion: "2026.5.18",
+        runtimeVersion: "2026.12.22",
         gatewayReachable: true,
         sessionDefaultModel: "gpt-5",
         expectedModel: "gpt-5",

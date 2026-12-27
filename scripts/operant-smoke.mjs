@@ -678,9 +678,9 @@ async function runSmoke(baseUrl, internalToken, options = {}) {
   if (rotatedConfig.config.channels.slack.channels?.[channelId]) {
     fail("Credential setup left a stale credential-seeded channel allowlist after channel rotation");
   }
-  const rotatedChannelUsers = rotatedConfig.config.channels.slack.channels?.[rotatedChannelId]?.users || [];
-  if (!rotatedChannelUsers.includes(ownerSlackUserId) || !rotatedChannelUsers.includes(adminSlackUserId) || !rotatedChannelUsers.includes(memberSlackUserId)) {
-    fail("Credential channel rotation did not retain owner/admin/member allowlist users");
+  const rotatedChannelUsers = rotatedConfig.config.channels.slack.channels?.[rotatedChannelId]?.users;
+  if (rotatedChannelUsers?.length !== 0) {
+    fail("Channel rotation did not leave the new channel open to everyone in it");
   }
   await request(baseUrl, "/api/config/credentials", {
     method: "POST",
@@ -711,9 +711,9 @@ async function runSmoke(baseUrl, internalToken, options = {}) {
   if (!initialDmAllowFrom.includes(ownerSlackUserId) || !initialDmAllowFrom.includes(adminSlackUserId) || !initialDmAllowFrom.includes(memberSlackUserId)) {
     fail("Credential setup did not retain the workspace owner while adding optional allowed DM users");
   }
-  const initialChannelUsers = generated.config.channels.slack.channels?.[channelId]?.users || [];
-  if (!initialChannelUsers.includes(ownerSlackUserId) || !initialChannelUsers.includes(adminSlackUserId) || !initialChannelUsers.includes(memberSlackUserId)) {
-    fail("Credential setup did not retain the workspace owner in channel allowlists while adding optional users");
+  const initialChannelUsers = generated.config.channels.slack.channels?.[channelId]?.users;
+  if (initialChannelUsers?.length !== 0) {
+    fail("Credential setup did not leave the new channel open to everyone in it");
   }
   const initialApprovalApprovers = generated.config.channels.slack.execApprovals?.approvers || [];
   if (!initialApprovalApprovers.includes(ownerSlackUserId) || !initialApprovalApprovers.includes(adminSlackUserId)) {

@@ -297,6 +297,10 @@ For live verifiers, manual human-post mode, and strict acceptance gates, see
 
 ## Microsoft Teams App
 
+> **Microsoft Teams is not supported in this release.** OpenClaw does not accept the
+> Teams config Operant generates, so Operant leaves Teams out and serves Slack only.
+> Saved Teams settings are kept for when support returns.
+
 Operant runs Microsoft Teams alongside Slack on the same control plane. Teams
 reuses OpenClaw's `msteams` channel; Operant does not run a Bot Framework
 handler itself. Instead, Azure Bot Service delivers messages to the OpenClaw

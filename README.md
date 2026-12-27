@@ -9,6 +9,10 @@
 
 **The MIT-licensed, self-hosted control plane for AI agents in Slack and Microsoft Teams: every action runs as the human who asked, not a shared bot, with per-user OAuth to 3,000+ tools.**
 
+> **Microsoft Teams is not supported in this release.** OpenClaw does not accept the
+> Teams config Operant generates, so Operant leaves Teams out and serves Slack only.
+> Saved Teams settings are kept for when support returns.
+
 Hosted agents share one bot identity across your whole company. Every
 employee's actions land in the audit log under "the workspace did it."
 Operant doesn't. Each person finds the app they need, connects their own

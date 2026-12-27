@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
@@ -201,7 +201,7 @@ test("credential bootstrap keeps DM allowlist separate from channel user allowli
     if (/INSERT INTO users/.test(sql)) return result([{ id: "owner-user" }]);
     if (/INSERT INTO role_assignments/.test(sql)) return result();
     if (/SELECT model_provider, model_name FROM workspace_settings/.test(sql)) return result([{ model_provider: "openai", model_name: "gpt-5" }]);
-    if (/SELECT openclaw_gateway_url, openclaw_config_path, teams_app_id/.test(sql)) {
+    if (/SELECT openclaw_gateway_url, openclaw_config_path FROM workspaces/.test(sql)) {
       return result([{ openclaw_gateway_url: "http://openclaw-gateway:18789", openclaw_config_path: configPath, teams_app_id: null, teams_tenant_id: null, msteams_webhook_port: null, msteams_webhook_path: null }]);
     }
     if (/SELECT conditions->'allowedTeamsDmUserIds'/.test(sql)) return result([{ ids: [] }]);
@@ -422,7 +422,7 @@ test("Teams-only bootstrap writes the msteams SecretRef, a Teams DM allowlist ru
     }
     if (/INSERT INTO role_assignments/.test(sql)) return result();
     if (/SELECT model_provider, model_name FROM workspace_settings/.test(sql)) return result([{ model_provider: "openai", model_name: "gpt-5" }]);
-    if (/SELECT openclaw_gateway_url, openclaw_config_path, teams_app_id/.test(sql)) {
+    if (/SELECT openclaw_gateway_url, openclaw_config_path FROM workspaces/.test(sql)) {
       return result([{ openclaw_gateway_url: "http://openclaw-gateway:18789", openclaw_config_path: configPath, teams_app_id: teamsAppIdUuid, teams_tenant_id: teamsTenantUuid, msteams_webhook_port: 3978, msteams_webhook_path: "/api/messages" }]);
     }
     if (/SELECT conditions->'allowedTeamsDmUserIds'/.test(sql)) return result([{ ids: [teamsDmAadId] }]);
@@ -458,6 +458,8 @@ test("Teams-only bootstrap writes the msteams SecretRef, a Teams DM allowlist ru
         });
         assert.equal(response.response.status, 200);
         // msteams app-password SecretRef was written.
+        const written = JSON.parse(await readFile(configPath, "utf8"));
+        assert.equal(written.channels.msteams, undefined, "one invalid channel would stop the whole gateway");
         assert.ok(
           credentialInserts.some((row) => row[1] === "msteams" && String(row[3]).endsWith("msteams/appPassword")),
           "expected an msteams app-password SecretRef upsert",
@@ -586,7 +588,7 @@ test("a Slack-only /api/policy update preserves pre-existing Teams channel rows"
     if (/DELETE FROM tool_policies/.test(sql) || /INSERT INTO tool_policies/.test(sql)) return result();
     if (/DELETE FROM approval_policies/.test(sql) || /INSERT INTO approval_policies/.test(sql)) return result();
     if (/SELECT model_provider, model_name FROM workspace_settings/.test(sql)) return result([{ model_provider: "openai", model_name: "gpt-5" }]);
-    if (/SELECT openclaw_gateway_url, openclaw_config_path, teams_app_id/.test(sql)) {
+    if (/SELECT openclaw_gateway_url, openclaw_config_path FROM workspaces/.test(sql)) {
       return result([{ openclaw_gateway_url: "http://openclaw-gateway:18789", openclaw_config_path: configPath, teams_app_id: null, teams_tenant_id: null, msteams_webhook_port: null, msteams_webhook_path: null }]);
     }
     if (/SELECT 1 FROM integration_credentials/.test(sql)) return result([{ "?column?": 1 }]);

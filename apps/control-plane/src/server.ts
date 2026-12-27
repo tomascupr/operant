@@ -888,15 +888,8 @@ function openClawSandboxModeFromEnv(): "off" | "docker" {
 async function generateAndPersistOpenClawConfig(pool: Queryable, workspaceId: string): Promise<GeneratedOpenClawConfig> {
   const settings = await pool.query("SELECT model_provider, model_name FROM workspace_settings WHERE workspace_id = $1", [workspaceId]);
   const workspace = await pool.query(
-    `SELECT openclaw_gateway_url, openclaw_config_path, teams_app_id, teams_tenant_id,
-            msteams_webhook_port, msteams_webhook_path
-     FROM workspaces
-     WHERE id = $1`,
+    "SELECT openclaw_gateway_url, openclaw_config_path FROM workspaces WHERE id = $1",
     [workspaceId],
-  );
-  const teamsAppPassword = await pool.query(
-    "SELECT 1 FROM integration_credentials WHERE workspace_id = $1 AND secret_ref_id = $2 LIMIT 1",
-    [workspaceId, buildSecretRefId(workspaceId, "msteams/appPassword")],
   );
   const slackBotToken = await pool.query(
     "SELECT 1 FROM integration_credentials WHERE workspace_id = $1 AND secret_ref_id = $2 LIMIT 1",
@@ -924,11 +917,8 @@ async function generateAndPersistOpenClawConfig(pool: Queryable, workspaceId: st
     approvalPolicies: policy.approvalPolicies,
     slackBotTokenConfigured: Boolean(slackBotToken.rowCount),
     slackAppTokenConfigured: Boolean(slackAppToken.rowCount),
-    teamsAppId: workspace.rows[0]?.teams_app_id ?? null,
-    teamsAppPasswordConfigured: Boolean(teamsAppPassword.rowCount),
-    teamsTenantId: workspace.rows[0]?.teams_tenant_id ?? null,
-    msteamsWebhookPort: workspace.rows[0]?.msteams_webhook_port ?? null,
-    msteamsWebhookPath: workspace.rows[0]?.msteams_webhook_path ?? null,
+    // Microsoft Teams is left out on purpose: OpenClaw rejects the channel config
+    // Operant generates for it, and one invalid channel stops the whole gateway.
     secretResolverCommand,
     secretResolverScript,
   });

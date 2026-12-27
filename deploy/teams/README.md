@@ -1,5 +1,9 @@
 # Microsoft Teams App Setup
 
+> **Microsoft Teams is not supported in this release.** OpenClaw does not accept the
+> Teams config Operant generates, so Operant leaves Teams out and serves Slack only.
+> Saved Teams settings are kept for when support returns.
+
 Operant reuses OpenClaw's `msteams` channel. Do not run a Bot Framework
 handler in Operant; configure Azure Bot Service to deliver messages to the
 OpenClaw gateway webhook.

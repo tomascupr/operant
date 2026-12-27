@@ -102,7 +102,6 @@ test("generates Slack Socket Mode config with SecretRefs, policy, and safe gatew
   });
   assert.equal(config.secrets.defaults.exec, "operant");
   assert.deepEqual(config.models.providers.openai, {
-    baseUrl: "https://api.openai.com/v1",
     models: [{ id: "gpt-5", name: "gpt-5" }],
     agentRuntime: {
       id: "pi",
@@ -230,12 +229,6 @@ test("disables Slack DM and group policies when no allowlists exist", () => {
   assert.equal(config.channels.slack.dm.groupEnabled, false);
 });
 
-test("anthropic provider config sets an explicit baseUrl", () => {
-  const config = generateOpenClawConfig(baseInput({ modelProvider: "anthropic", modelName: "claude-opus-4-7" })) as any;
-  assert.equal(config.models.providers.anthropic.baseUrl, "https://api.anthropic.com/v1");
-  assert.equal(config.models.providers.anthropic.agentRuntime, undefined);
-});
-
 test("buildSecretRefId scopes to workspace when no slack user is provided", () => {
   assert.equal(
     buildSecretRefId(workspaceId, "integrations/gmail/api-token"),
@@ -350,4 +343,15 @@ test("keeps the operant plugin when only Teams is configured", () => {
   assert.deepEqual(config.plugins.entries.operant, { enabled: true });
   assert.equal(config.channels.slack, undefined);
   assert.equal(config.channels.msteams.enabled, true);
+});
+
+test("lets each model provider's plugin supply its own address", () => {
+  for (const modelProvider of ["openai", "anthropic", "google", "openrouter"]) {
+    const config = generateOpenClawConfig(baseInput({ modelProvider, modelName: "some/model-1" })) as any;
+    assert.equal(config.models.providers[modelProvider].baseUrl, undefined);
+    assert.deepEqual(config.models.providers[modelProvider].models, [{ id: "some/model-1", name: "some/model-1" }]);
+    assert.deepEqual(config.models.providers[modelProvider].agentRuntime, modelProvider === "openai" ? { id: "pi" } : undefined);
+    assert.ok(config.plugins.allow.includes(modelProvider));
+    assert.equal(config.agents.defaults.model.primary, `${modelProvider}/some/model-1`);
+  }
 });

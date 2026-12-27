@@ -167,14 +167,10 @@ function compilePlugins(input: OpenClawConfigInput) {
   return { allow, entries };
 }
 
-const providerBaseUrls: Record<string, string> = {
-  openai: "https://api.openai.com/v1",
-  anthropic: "https://api.anthropic.com/v1",
-};
-
 function compileModelProvider(input: OpenClawConfigInput) {
+  // The provider's OpenClaw plugin supplies its address, protocol, and prices. The
+  // model is listed so one missing from that plugin's catalog still runs.
   return {
-    baseUrl: providerBaseUrls[input.modelProvider] ?? `https://api.${input.modelProvider}.com/v1`,
     models: [{ id: input.modelName, name: input.modelName }],
     // Direct OpenAI API keys should use OpenClaw's PI runtime; Codex is a
     // separate child-process harness with a different trust boundary.

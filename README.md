@@ -133,6 +133,8 @@ Teams. Here is where Operant sits.
   interval) that Operant owns, RBAC-gates (authoring is owner/admin only),
   and audits, then materializes into OpenClaw's cron for execution.
   Materialization is fails-soft and reconciled back from the gateway.
+- Scheduling from chat: anyone can ask for a reminder or recurring task. It runs
+  as that person with their current access, approvals, and spending limits.
 - One Postgres for state, optional Redis profile, Docker Compose
   topology with localhost-bound host ports and a per-workspace trust
   boundary. Helm chart and Fly artifacts ship for graduation.

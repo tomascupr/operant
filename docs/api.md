@@ -171,6 +171,11 @@ emits an audit row (`workflow.created`, `workflow.applied`, `workflow.deleted`,
 `workflow.reconciled`). Cron *run* history surfaces through the existing
 `/api/jobs` mirror (cron-originated tasks carry `runtime: "cron"`).
 
+The list also holds tasks people scheduled from chat (`delivery` is set). Only
+their creator and `workflow:write` holders see them. `apply` with
+`{enabled: false}` stops one for good; enabling it again returns 409. Runs emit
+`workflow.run_started` and `workflow.stopped`.
+
 ## Activity, audit, usage, approvals
 
 | Method | Path                     | Auth    | Purpose                                                  |
@@ -213,6 +218,11 @@ in the body and resolve the platform (Slack or Teams) from its shape.
 | POST   | `/internal/plugin/approvals/complete`      | Record how a claimed action ended: `succeeded`, `failed`, or `unconfirmed`. |
 | POST   | `/internal/plugin/spending/check`          | Plugin asks whether a new run may start. Returns `refusal` (text for the person, or null) and any admin warnings that are due. |
 | POST   | `/internal/plugin/spending/record`         | Record what one run cost: person, model, token counts, and price. Never message text. Repeating an `id` counts once. |
+| POST   | `/internal/plugin/schedules/create`        | Save a task someone scheduled from chat. Returns its `id` and the redacted text to schedule. |
+| POST   | `/internal/plugin/schedules/attach`        | Tie a saved task to its OpenClaw job ID, once. A null `jobId` marks it failed. |
+| POST   | `/internal/plugin/schedules/list`          | List a person's active tasks. `everyone: true` needs `workflow:write`. |
+| POST   | `/internal/plugin/schedules/cancel`        | Stop a task: its creator's own, or any with `workflow:write`. |
+| POST   | `/internal/plugin/schedules/run`           | Asked before every scheduled run. Returns `run` with the person it acts as, `stop`, or `unknown`. |
 | POST   | `/internal/plugin/pipedream/apps`          | Plugin searches the Pipedream app catalog for Slack self-service.                                |
 | POST   | `/internal/plugin/pipedream/connect-token` | Plugin creates a Pipedream Connect link for the requesting Slack user.                           |
 | POST   | `/internal/plugin/pipedream/accounts`      | Plugin lists the requesting Slack user's connected Pipedream accounts.                           |

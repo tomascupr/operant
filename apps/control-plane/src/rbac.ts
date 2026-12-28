@@ -1,3 +1,4 @@
+import type { Queryable } from "./audit.js";
 import type { Permission, RoleName } from "./schema.js";
 
 export const defaultPermissions: Permission[] = [
@@ -110,4 +111,19 @@ export function hasPermission(roleNames: RoleName[], requested: Pick<Permission,
     const grants = defaultRolePermissions[role] ?? [];
     return grants.some((granted) => permissionMatches(granted, requested));
   });
+}
+
+// Reads the database, so custom roles count too.
+export async function slackUserIdsWithPermission(db: Queryable, workspace: { id: string; company_id: string }, action: string, resource: string): Promise<string[]> {
+  const result = await db.query(
+    `SELECT DISTINCT u.slack_user_id
+     FROM users u
+     JOIN role_assignments ra ON ra.user_id = u.id AND (ra.workspace_id IS NULL OR ra.workspace_id = $2)
+     JOIN role_permissions rp ON rp.role_id = ra.role_id
+     JOIN permissions p ON p.id = rp.permission_id
+     WHERE u.company_id = $1 AND u.slack_user_id IS NOT NULL
+       AND $3 LIKE replace(p.action, '*', '%') AND $4 LIKE replace(p.resource, '*', '%')`,
+    [workspace.company_id, workspace.id, action, resource],
+  );
+  return result.rows.map((row) => row.slack_user_id);
 }

@@ -112,6 +112,9 @@ const OPERANT_PLUGIN_TOOLS = [
   "operant_memory_write",
   "operant_memory_search",
   "operant_skills_search",
+  "operant_schedule_create",
+  "operant_schedule_list",
+  "operant_schedule_cancel",
   "pipedream_search_apps",
   "pipedream_connect_app",
   "pipedream_list_connections",
@@ -121,7 +124,8 @@ const OPERANT_PLUGIN_TOOLS = [
 
 function compileToolExposure(toolPolicies: OpenClawConfigInput["toolPolicies"]) {
   const alsoAllow = new Set<string>(OPERANT_PLUGIN_TOOLS);
-  const deny = new Set<string>();
+  // OpenClaw's own scheduler tool would add jobs that Operant cannot tie to a person.
+  const deny = new Set<string>(["automations"]);
   const slackActions = new Set<string>(slackChannelActions);
   const teamsActions = new Set<string>(teamsChannelActions);
   for (const policy of toolPolicies) {

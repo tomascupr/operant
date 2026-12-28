@@ -1,5 +1,6 @@
 import { audit, type Queryable } from "./audit.js";
 import { withTransaction, type Database } from "./db.js";
+import { slackUserIdsWithPermission } from "./rbac.js";
 
 type Workspace = { id: string; company_id: string };
 
@@ -110,23 +111,9 @@ export async function spendingStatus(pool: Database, workspace: Workspace, princ
       }
     }
 
-    return { limited: true, refusal, alerts, adminSlackUserIds: alerts.length ? await loadAdminSlackUserIds(db, workspace) : [] };
+    // Whoever can change the limits is told about them.
+    return { limited: true, refusal, alerts, adminSlackUserIds: alerts.length ? await slackUserIdsWithPermission(db, workspace, "settings:update", "workspace") : [] };
   });
-}
-
-// Whoever can change the limits is told about them.
-async function loadAdminSlackUserIds(db: Queryable, workspace: Workspace): Promise<string[]> {
-  const result = await db.query(
-    `SELECT DISTINCT u.slack_user_id
-     FROM users u
-     JOIN role_assignments ra ON ra.user_id = u.id AND (ra.workspace_id IS NULL OR ra.workspace_id = $2)
-     JOIN role_permissions rp ON rp.role_id = ra.role_id
-     JOIN permissions p ON p.id = rp.permission_id
-     WHERE u.company_id = $1 AND u.slack_user_id IS NOT NULL
-       AND 'settings:update' LIKE replace(p.action, '*', '%') AND 'workspace' LIKE replace(p.resource, '*', '%')`,
-    [workspace.company_id, workspace.id],
-  );
-  return result.rows.map((row) => row.slack_user_id);
 }
 
 export async function spendingSummary(db: Queryable, workspaceId: string) {

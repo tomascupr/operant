@@ -137,7 +137,27 @@ export interface SpendingStatus {
   adminSlackUserIds: string[];
 }
 
+export interface ScheduleInput {
+  principalId: string;
+  name: string;
+  message: string;
+  scheduleKind: "at" | "every" | "cron";
+  scheduleExpression: string;
+  timezone?: string;
+  delivery: Omit<ApprovalOrigin, "sessionKey">;
+}
+
+export type ScheduledRunDecision =
+  | { status: "unknown" }
+  | { status: "run"; principalId: string; name: string }
+  | { status: "stop"; notice: string | null; remove: boolean };
+
 export interface OperantClient {
+  createSchedule(input: ScheduleInput): Promise<{ id: string; name: string; message: string }>;
+  attachSchedule(input: { id: string; jobId: string | null; error?: string }): Promise<{ attached: boolean }>;
+  listSchedules(input: { principalId: string; everyone: boolean }): Promise<{ schedules: Record<string, unknown>[] }>;
+  cancelSchedule(input: { principalId: string; id: string }): Promise<{ name: string; jobId: string | null }>;
+  startScheduledRun(input: { jobId: string }): Promise<ScheduledRunDecision>;
   checkSpending(input: { principalId: string | null }): Promise<SpendingStatus>;
   recordSpending(input: SpendingRecord): Promise<SpendingStatus>;
   requestApproval(input: ApprovalRequest): Promise<ApprovalTicket | { status: "no_approval_rule"; action: string; resource: string }>;
@@ -188,6 +208,21 @@ export function createOperantClient({ baseUrl, token, fetchImpl = fetch }: Opera
     return (await response.json()) as T;
   }
   return {
+    createSchedule(input) {
+      return post("/internal/plugin/schedules/create", input);
+    },
+    attachSchedule(input) {
+      return post("/internal/plugin/schedules/attach", input);
+    },
+    listSchedules(input) {
+      return post("/internal/plugin/schedules/list", input);
+    },
+    cancelSchedule(input) {
+      return post("/internal/plugin/schedules/cancel", input);
+    },
+    startScheduledRun(input) {
+      return post("/internal/plugin/schedules/run", input);
+    },
     checkSpending(input) {
       return post("/internal/plugin/spending/check", input);
     },

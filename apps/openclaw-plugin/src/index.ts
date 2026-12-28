@@ -1,9 +1,10 @@
-import { definePluginEntry, jsonResult, type OpenClawConfig } from "openclaw/plugin-sdk/core";
+import { definePluginEntry, jsonResult, type AnyAgentTool, type OpenClawConfig, type OpenClawPluginToolContext } from "openclaw/plugin-sdk/core";
 import { sendDurableMessageBatch } from "openclaw/plugin-sdk/channel-outbound";
 import { Type } from "typebox";
 import { APPROVAL_NAMESPACE, createApprovalRunner, handleApprovalClick, renderChatPayload, type ApprovalDependencies } from "./approvals.js";
 import { createOperantClient, type OperantClient } from "./operant-client.js";
 import { createMemorySearchTool, createMemoryWriteTool, createSkillsSearchTool } from "./memory/tools.js";
+import { createScheduler, cronJobId, type CronService } from "./schedules.js";
 import { createSpendingGuard } from "./spending.js";
 import { createPipedreamClient, type PipedreamClient } from "./pipedream/client.js";
 import {
@@ -97,19 +98,45 @@ export default definePluginEntry({
     };
 
     const spending = createSpendingGuard({ operantClient, send, log });
-    api.on("before_agent_run", (_event, ctx) => spending.beforeRun(ctx.senderId ?? null));
+    let cron: CronService | undefined;
+    const schedules = createScheduler({ operantClient, spending, getCron: () => cron, log });
+    // OpenClaw replaces its scheduler on some config reloads.
+    for (const event of ["gateway_start", "cron_reconciled"] as const) {
+      api.on(event, (_event: unknown, ctx: { getCron?: () => unknown }) => void (cron = ctx.getCron?.() as CronService | undefined));
+    }
+    api.on("before_agent_reply", (_event, ctx) => (ctx.jobId ? schedules.beforeRun(ctx.jobId) : undefined), { eligibleTriggers: ["cron"] });
+    api.on("before_agent_run", (_event, ctx) => (cronJobId(ctx.sessionKey) ? undefined : spending.beforeRun(ctx.senderId ?? null)));
     // These events also carry the conversation. Only the counts and the price are read.
-    api.on("llm_output", ({ provider, model, usage }, ctx) => spending.afterRun(ctx.senderId ?? null, { provider, model, usage }));
+    api.on("llm_output", ({ provider, model, usage }, ctx) => spending.afterRun(ctx.senderId ?? schedules.ownerOf(ctx.sessionKey), { provider, model, usage }));
+
+    const originOf = (ctx: OpenClawPluginToolContext) => ctx.deliveryContext?.channel && ctx.deliveryContext.to
+      ? {
+          channel: ctx.deliveryContext.channel,
+          to: ctx.deliveryContext.to,
+          accountId: ctx.deliveryContext.accountId,
+          threadId: ctx.deliveryContext.threadId?.toString(),
+          sessionKey: ctx.sessionKey,
+        }
+      : undefined;
+    const requesterOf = (ctx: OpenClawPluginToolContext) => ({ principalId: ctx.requesterSenderId ?? null, origin: originOf(ctx) });
+    api.registerTool((ctx) => schedules.createTool(requesterOf(ctx)));
+    api.registerTool((ctx) => schedules.listTool(requesterOf(ctx)));
+    api.registerTool((ctx) => schedules.cancelTool(requesterOf(ctx)));
+
+    // Registers a tool that acts as the person in chat or, in a scheduled run, as whoever set
+    // it up. That is looked up when the tool runs, after the run was allowed to start.
+    const registerPersonalTool = (build: (principalId: string | null, ctx: OpenClawPluginToolContext) => AnyAgentTool) =>
+      api.registerTool((ctx) => {
+        const tool = build(ctx.requesterSenderId ?? null, ctx);
+        if (ctx.requesterSenderId || !cronJobId(ctx.sessionKey)) return tool;
+        return { ...tool, execute: (toolCallId, params) => build(schedules.ownerOf(ctx.sessionKey), ctx).execute(toolCallId, params) };
+      });
 
     // Memory and skills tools only need the Operant base env, so register them before
     // the Pipedream wiring check (which may short-circuit the rest of registration).
-    const memoryDeps = (ctx: { requesterSenderId?: string }) => ({
-      operantClient,
-      principalId: ctx.requesterSenderId ?? null,
-    });
-    api.registerTool((ctx) => createMemoryWriteTool(memoryDeps(ctx)));
-    api.registerTool((ctx) => createMemorySearchTool(memoryDeps(ctx)));
-    api.registerTool((ctx) => createSkillsSearchTool(memoryDeps(ctx)));
+    registerPersonalTool((principalId) => createMemoryWriteTool({ operantClient, principalId }));
+    registerPersonalTool((principalId) => createMemorySearchTool({ operantClient, principalId }));
+    registerPersonalTool((principalId) => createSkillsSearchTool({ operantClient, principalId }));
 
     const pipedream = buildPipedreamWiring(env);
     if (!pipedream) {
@@ -118,18 +145,14 @@ export default definePluginEntry({
       );
       return;
     }
-    const factoryDeps = (ctx: { requesterSenderId?: string }) => ({
-      pipedreamClient: pipedream.pipedreamClient,
-      operantClient,
-      // The chat user's raw principal id (a Slack member id or a Teams AAD id). The
-      // control plane resolves the platform from its shape, so policy and audit
-      // attribute Teams users correctly instead of as Slack actors.
-      principalId: ctx.requesterSenderId ?? null,
-    });
-    api.registerTool((ctx) => createPipedreamSearchAppsTool(factoryDeps(ctx)));
-    api.registerTool((ctx) => createPipedreamConnectAppTool(factoryDeps(ctx)));
-    api.registerTool((ctx) => createPipedreamListConnectionsTool(factoryDeps(ctx)));
-    api.registerTool((ctx) => createPipedreamListActionsTool(factoryDeps(ctx)));
+    // The chat user's raw principal id (a Slack member id or a Teams AAD id). The control
+    // plane resolves the platform from its shape, so policy and audit attribute Teams users
+    // correctly instead of as Slack actors.
+    const personalDeps = (principalId: string | null) => ({ pipedreamClient: pipedream.pipedreamClient, operantClient, principalId });
+    registerPersonalTool((principalId) => createPipedreamSearchAppsTool(personalDeps(principalId)));
+    registerPersonalTool((principalId) => createPipedreamConnectAppTool(personalDeps(principalId)));
+    registerPersonalTool((principalId) => createPipedreamListConnectionsTool(personalDeps(principalId)));
+    registerPersonalTool((principalId) => createPipedreamListActionsTool(personalDeps(principalId)));
 
     const approvals: ApprovalDependencies = {
       operantClient,
@@ -138,20 +161,7 @@ export default definePluginEntry({
       notifyAgent: (sessionKey, text) => void api.runtime.system.enqueueSystemEvent(text, { sessionKey }),
       log,
     };
-    api.registerTool((ctx) => createPipedreamRunActionTool({
-      ...factoryDeps(ctx),
-      send,
-      log,
-      origin: ctx.deliveryContext?.channel && ctx.deliveryContext.to
-        ? {
-            channel: ctx.deliveryContext.channel,
-            to: ctx.deliveryContext.to,
-            accountId: ctx.deliveryContext.accountId,
-            threadId: ctx.deliveryContext.threadId?.toString(),
-            sessionKey: ctx.sessionKey,
-          }
-        : undefined,
-    }));
+    registerPersonalTool((principalId, ctx) => createPipedreamRunActionTool({ ...personalDeps(principalId), send, log, origin: originOf(ctx) }));
 
     const runner = createApprovalRunner(approvals);
     api.registerService({ id: "operant-approvals", start: () => runner.start(), stop: () => runner.stop() });

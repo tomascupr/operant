@@ -399,8 +399,8 @@ both, under **Data > Workspace Settings**. Leave a field empty for no limit.
 - At 100%, new requests are refused with an explanation until the month resets
   (UTC) or an admin raises the limit. A run already in progress finishes, so
   the total can end slightly over.
-- Runs with no person behind them, such as scheduled work, count toward the
-  workspace limit only.
+- A scheduled run counts toward the person who set it up. Runs with no person
+  behind them count toward the workspace limit only.
 - If Operant cannot be reached while a limit is set, new requests are refused.
 
 Costs come from OpenClaw's price list. The default model, `gpt-6.2-sol`, is on
@@ -451,6 +451,26 @@ or `every` schedule, a target channel, and the message the agent should run.
   vanished gateway job is flagged `drift` and its stale id is cleared, so a later
   **Apply** re-adds a fresh job. Cron run history surfaces through the existing
   jobs mirror (cron-originated tasks carry `runtime: "cron"`).
+
+### Scheduling from chat
+
+Anyone who can talk to the assistant can ask it for a reminder or a recurring
+task, for example "every weekday at 9, summarize open tickets here". They can
+also ask it to list or cancel their own.
+
+- A task runs as the person who set it up, with the access they have when it
+  runs. Tool policies, approvals, and spending limits apply as if they had asked.
+- Results go to the conversation where the task was set up.
+- If that person can no longer use the assistant there, the task stops and says
+  so. Operant does not know when someone's Slack account is deactivated, so
+  remove them from the allowlist too.
+- A scheduled run cannot schedule more tasks.
+- Admins (`workflow:write`) can list and stop everyone's tasks in chat or under
+  **Workflows**. Other people see only their own.
+
+This does not need device pairing. OpenClaw's own `automations` tool is turned
+off, because its jobs would not belong to anyone. After upgrading, choose
+**Regenerate OpenClaw Config** and restart the gateway.
 
 ## Integration Credentials
 

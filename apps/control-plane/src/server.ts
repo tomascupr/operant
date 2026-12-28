@@ -32,6 +32,7 @@ import { createPipedreamConnectClientFromEnv, type PipedreamConnectClient } from
 import { defaultRolePermissions, permissionMatches } from "./rbac.js";
 import { redactRecordForPersistence } from "./redaction.js";
 import { applyRetentionPurge, applyRetentionWipe, buildRetentionExport, retentionWipeScopes } from "./retention.js";
+import { attachScheduleJob, canManageSchedules, createSchedule, listSchedules, startScheduledRun, stopSchedule } from "./schedules.js";
 import { decryptSecret, encryptSecret, parseMasterKey } from "./secrets.js";
 import {
   approvalDecisionStatusSchema,
@@ -48,6 +49,7 @@ import {
   pluginMemorySearchSchema,
   pluginMemoryWriteSchema,
   pluginPolicyCheckRequestSchema,
+  pluginScheduleCreateSchema,
   pluginSpendingRecordSchema,
   pluginSkillSearchSchema,
   pluginUserContextRequestSchema,
@@ -2545,6 +2547,50 @@ async function handlePluginSpendingRecord({ req, res, state }: RouteContext): Pr
   sendJson(res, 200, await spendingStatus(state.pool, workspace, input.principalId));
 }
 
+async function handlePluginSchedule({ req, res, url, state }: RouteContext): Promise<void> {
+  if (!isAuthorizedInternalRequest(req)) {
+    sendJson(res, 401, { error: "Unauthorized" });
+    return;
+  }
+  const body = await readJson(req);
+  const workspace = await getWorkspace(state.pool);
+  const operation = url.pathname.split("/").pop();
+  if (operation === "run") {
+    const { jobId } = z.object({ jobId: z.string().min(1).max(200) }).parse(body);
+    sendJson(res, 200, await startScheduledRun(state.pool, workspace, jobId, () => loadPolicy(state.pool, workspace.id)));
+    return;
+  }
+  if (operation === "attach") {
+    const input = z.object({ id: z.uuid(), jobId: z.string().min(1).max(200).nullable(), error: z.string().max(2000).optional() }).parse(body);
+    sendJson(res, 200, { attached: await attachScheduleJob(state.pool, workspace, input) });
+    return;
+  }
+  const { principalId } = z.object({ principalId: chatPrincipalIdSchema }).parse(body);
+  const principal = resolvePluginPrincipal(principalId);
+  if (!principal) {
+    sendJson(res, 400, { error: "Unknown chat principal" });
+    return;
+  }
+  if (operation === "create") {
+    sendJson(res, 201, await createSchedule(state.pool, workspace, principal, pluginScheduleCreateSchema.parse(body)));
+    return;
+  }
+  const manager = await canManageSchedules(state.pool, workspace, principalId);
+  if (operation === "list") {
+    const { everyone } = z.object({ everyone: z.boolean().default(false) }).parse(body);
+    if (everyone && !manager) {
+      sendJson(res, 403, { error: "Only an admin can see everyone's scheduled tasks" });
+      return;
+    }
+    sendJson(res, 200, { schedules: await listSchedules(state.pool, workspace, principal, everyone) });
+    return;
+  }
+  const { id } = z.object({ id: z.uuid() }).parse(body);
+  const stopped = await stopSchedule(state.pool, workspace, principal, id, manager);
+  if (!stopped) sendJson(res, 404, { error: "No active scheduled task with that ID that this person can stop" });
+  else sendJson(res, 200, stopped);
+}
+
 async function findChatUser(db: Queryable, companyId: string, principal: ChatPrincipal): Promise<{ id: string; teams_aad_user_id: string | null } | null> {
   const column = principal.platform === "slack" ? "slack_user_id" : "teams_aad_user_id";
   const result = await db.query(
@@ -3542,7 +3588,13 @@ async function handleDeleteSkill(context: RouteContext): Promise<void> {
 
 const WORKFLOW_COLUMNS = `id, owner_principal_id, owner_platform, name, description, schedule_kind,
   schedule_expression, timezone, target_channel, message, tools, enabled, openclaw_cron_id,
-  materialization_status, materialization_error, last_materialized_at, created_at, updated_at`;
+  materialization_status, materialization_error, last_materialized_at, delivery, created_at, updated_at`;
+
+// People's own chat tasks can be private, so only their creator and admins see them.
+async function visibleWorkflows(pool: Database, workspace: { id: string; company_id: string }, viewerId: string | null | undefined, rows: any[]) {
+  if (!rows.some((row) => row.delivery) || await canManageSchedules(pool, workspace, viewerId)) return rows;
+  return rows.filter((row) => !row.delivery || row.owner_principal_id === viewerId);
+}
 
 function workflowCronParams(workspace: { openclaw_gateway_url?: string | null }) {
   return {
@@ -3641,7 +3693,7 @@ async function handleListWorkflows(context: RouteContext): Promise<void> {
     `SELECT ${WORKFLOW_COLUMNS} FROM scheduled_workflows WHERE workspace_id = $1 ORDER BY created_at DESC`,
     [workspace.id],
   );
-  sendJson(res, 200, { items: rows.rows });
+  sendJson(res, 200, { items: await visibleWorkflows(state.pool, workspace, allowed.actorPrincipalId, rows.rows) });
 }
 
 async function handleCreateWorkflow(context: RouteContext): Promise<void> {
@@ -3734,6 +3786,16 @@ async function handleApplyWorkflow(context: RouteContext): Promise<void> {
       return;
     }
     let current = existing.rows[0];
+    if (current.delivery) {
+      await client.query("ROLLBACK");
+      if (input.enabled !== false) {
+        sendJson(res, 409, { error: "This task was scheduled from chat. Its creator can schedule it again there." });
+        return;
+      }
+      await stopSchedule(state.pool, workspace, { platform: allowed.actorChatPlatform ?? "slack", principalId: allowed.actorPrincipalId ?? "" }, current.id, true, "dashboard");
+      sendJson(res, 200, { workflow: { ...current, enabled: false, materialization_status: "disabled" }, apply: { status: "disabled", ok: true, command: [], exitCode: 0, stderr: "" } });
+      return;
+    }
     if (typeof input.enabled === "boolean" && input.enabled !== current.enabled) {
       const flipped = await client.query(
         `UPDATE scheduled_workflows SET enabled = $2, updated_at = now() WHERE id = $1 RETURNING ${WORKFLOW_COLUMNS}`,
@@ -3866,6 +3928,8 @@ async function handleReconcileWorkflows(context: RouteContext): Promise<void> {
   let reconciled = 0;
   let drift = 0;
   for (const row of rows.rows) {
+    // A chat task's job is gone once it has run or been stopped.
+    if (row.delivery) continue;
     const job = observed.get(row.openclaw_cron_id);
     const jobMissing = !job;
     let status: string;
@@ -3899,7 +3963,7 @@ async function handleReconcileWorkflows(context: RouteContext): Promise<void> {
     `SELECT ${WORKFLOW_COLUMNS} FROM scheduled_workflows WHERE workspace_id = $1 ORDER BY created_at DESC`,
     [workspace.id],
   );
-  sendJson(res, 200, { ok: true, observedJobs: observed.size, reconciled, drift, items: fresh.rows });
+  sendJson(res, 200, { ok: true, observedJobs: observed.size, reconciled, drift, items: await visibleWorkflows(state.pool, workspace, allowed.actorPrincipalId, fresh.rows) });
 }
 
 async function handlePluginMemoryWrite({ req, res, state }: RouteContext): Promise<void> {
@@ -4407,6 +4471,7 @@ async function route(context: RouteContext): Promise<void> {
   if (req.method === "POST" && url.pathname === "/internal/plugin/approvals/decision") return handlePluginApprovalDecision(context);
   if (req.method === "POST" && url.pathname === "/internal/plugin/approvals/claim") return handlePluginApprovalClaim(context);
   if (req.method === "POST" && url.pathname === "/internal/plugin/approvals/complete") return handlePluginApprovalComplete(context);
+  if (req.method === "POST" && /^\/internal\/plugin\/schedules\/(create|attach|list|cancel|run)$/.test(url.pathname)) return handlePluginSchedule(context);
   if (req.method === "POST" && url.pathname === "/internal/plugin/spending/check") return handlePluginSpendingCheck(context);
   if (req.method === "POST" && url.pathname === "/internal/plugin/spending/record") return handlePluginSpendingRecord(context);
   if (req.method === "POST" && url.pathname === "/internal/plugin/pipedream/apps") return handlePluginPipedreamSearchApps(context);

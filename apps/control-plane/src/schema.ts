@@ -237,19 +237,20 @@ export const pluginSpendingRecordSchema = z.object({
 
 export const approvalDecisionStatusSchema = z.enum(["approved", "denied"]);
 
+const chatDestinationSchema = z.object({
+  channel: z.string().min(1).max(40),
+  to: z.string().min(1).max(256),
+  accountId: z.string().max(120).optional(),
+  threadId: z.string().max(120).optional(),
+});
+
 export const pluginApprovalRequestSchema = z.object({
   principalId: chatPrincipalIdSchema,
   toolName: policyIdentifierSchema.max(120),
   app: policyIdentifierSchema.max(120),
   action: policyIdentifierSchema.max(120),
   args: metadataRecordSchema.default({}),
-  origin: z.object({
-    channel: z.string().min(1).max(40),
-    to: z.string().min(1).max(256),
-    accountId: z.string().max(120).optional(),
-    threadId: z.string().max(120).optional(),
-    sessionKey: z.string().max(512).optional(),
-  }).optional(),
+  origin: chatDestinationSchema.extend({ sessionKey: z.string().max(512).optional() }).optional(),
 });
 
 export const pluginPolicyCheckRequestSchema = z.object({
@@ -412,6 +413,28 @@ export const scheduledWorkflowCreateSchema = z.object({
   }
 });
 export type ScheduledWorkflowCreateInput = z.infer<typeof scheduledWorkflowCreateSchema>;
+
+// A task someone schedules from chat. OpenClaw validates the time zone when it adds the job.
+export const pluginScheduleCreateSchema = z.object({
+  principalId: chatPrincipalIdSchema,
+  name: z.string().trim().min(1).max(120),
+  message: workflowMessageSchema,
+  timezone: workflowTimezoneSchema.optional(),
+  delivery: chatDestinationSchema,
+}).and(z.discriminatedUnion("scheduleKind", [
+  z.object({
+    scheduleKind: z.literal("at"),
+    scheduleExpression: z.iso.datetime().refine((value) => Date.parse(value) > Date.now(), "Use a time in the future"),
+  }),
+  z.object({
+    scheduleKind: z.literal("every"),
+    scheduleExpression: z.string().regex(/^[1-9]\d{0,4}[mhd]$/, "Use a whole number of minutes, hours, or days, like 30m, 2h, or 1d"),
+  }),
+  z.object({
+    scheduleKind: z.literal("cron"),
+    scheduleExpression: z.string().trim().refine((value) => value.split(/\s+/).length === 5 && isValidCronExpression(value), "Use a 5-field cron expression with numbers"),
+  }),
+]));
 
 export const scheduledWorkflowApplySchema = z.object({
   enabled: z.boolean().optional(),

@@ -490,6 +490,59 @@ async function runSpendingLimitSmoke(baseUrl, internalToken, { adminToken, admin
   if (cleared.settings.monthlyLimitUsd !== null) fail("Clearing a spending limit did not remove it");
 }
 
+async function runChatScheduleSmoke(baseUrl, internalToken, { adminToken, adminId, memberId, suffix, runSql }) {
+  const plugin = (operation, body, expectStatus) =>
+    request(baseUrl, `/internal/plugin/schedules/${operation}`, { method: "POST", internalToken, body, ...(expectStatus ? { expectStatus } : {}) });
+  const delivery = { channel: "slack", to: `user:${memberId}` };
+  const task = (principalId, extra = {}) => ({ principalId, name: "standup", message: "Ask for updates", scheduleKind: "every", scheduleExpression: "1d", delivery, ...extra });
+  const inAnHour = new Date(Date.now() + 3_600_000).toISOString();
+  await request(baseUrl, "/internal/plugin/schedules/run", { method: "POST", internalToken: `${internalToken}-wrong`, body: { jobId: "x" }, expectStatus: 401 });
+  await plugin("create", task(memberId, { scheduleKind: "at", scheduleExpression: "2020-01-01T00:00:00.000Z" }), 400);
+  await plugin("create", task(memberId, { scheduleExpression: "10s" }), 400);
+
+  // Any member may schedule, names may repeat, and secrets are not stored.
+  const mine = await plugin("create", task(memberId, { message: `Use xoxb-123456789012-${suffix}abcdefghijkl`, scheduleKind: "at", scheduleExpression: inAnHour }), 201);
+  if (mine.message.includes("xoxb-1234")) fail("A scheduled task kept a secret from its text");
+  const theirs = await plugin("create", task(adminId, { delivery: { channel: "slack", to: `user:${adminId}` } }), 201);
+  const [mineJob, theirsJob] = [`job-mine-${suffix}`, `job-theirs-${suffix}`];
+  for (const [id, jobId] of [[mine.id, mineJob], [theirs.id, theirsJob]]) {
+    if (!(await plugin("attach", { id, jobId })).attached) fail("A scheduled task was not tied to its job");
+  }
+  if ((await plugin("attach", { id: mine.id, jobId: "job-hijack" })).attached) fail("A scheduled task was moved to another job");
+
+  const run = await plugin("run", { jobId: mineJob });
+  if (run.status !== "run" || run.principalId !== memberId) fail(`A scheduled run did not act as its creator: ${JSON.stringify(run)}`);
+  if ((await plugin("run", { jobId: "job-nobody" })).status !== "unknown") fail("An unknown job was given a person");
+
+  const listed = (await plugin("list", { principalId: memberId })).schedules;
+  if (listed.length !== 1 || listed[0].id !== mine.id) fail("Someone saw tasks that are not theirs");
+  await plugin("list", { principalId: memberId, everyone: true }, 403);
+  const all = (await plugin("list", { principalId: adminId, everyone: true })).schedules;
+  if (all.length < 2 || all.find((row) => row.id === mine.id).message) fail("An admin could not list everyone's tasks, or saw their text in chat");
+  await plugin("cancel", { principalId: memberId, id: theirs.id }, 404);
+  if ((await plugin("cancel", { principalId: adminId, id: mine.id })).jobId !== mineJob) fail("An admin could not stop someone's task");
+  if ((await plugin("run", { jobId: mineJob })).status !== "stop") fail("A stopped task still ran");
+
+  // The dashboard shows chat tasks to admins, can stop them, and cannot bring them back.
+  const row = (await request(baseUrl, "/api/workflows", { token: adminToken })).items.find((item) => item.id === theirs.id);
+  if (!row?.enabled) fail("The dashboard did not show an active chat task");
+  await request(baseUrl, `/api/workflows/${theirs.id}/apply`, { method: "POST", token: adminToken, body: { enabled: false } });
+  await request(baseUrl, `/api/workflows/${theirs.id}/apply`, { method: "POST", token: adminToken, body: { enabled: true }, expectStatus: 409 });
+  if ((await plugin("run", { jobId: theirsJob })).status !== "stop") fail("A task stopped in the dashboard still ran");
+
+  // Access is checked when the task runs, not when it was made.
+  const lost = await plugin("create", task(memberId), 201);
+  await plugin("attach", { id: lost.id, jobId: `job-lost-${suffix}` });
+  if (runSql) {
+    const allow = (operation) => runSql(`UPDATE policy_rules SET conditions = jsonb_set(conditions, '{allowedDmUserIds}', ${operation}) WHERE name = 'slack-dm-allowlist'`);
+    await allow(`(conditions->'allowedDmUserIds') - '${memberId}'`);
+    const refused = await plugin("run", { jobId: `job-lost-${suffix}` });
+    await allow(`(conditions->'allowedDmUserIds') || '["${memberId}"]'`);
+    if (refused.status !== "stop" || !refused.notice?.includes("standup")) fail("A task ran for someone who lost access");
+    if ((await plugin("run", { jobId: `job-lost-${suffix}` })).status !== "stop") fail("A task came back after its creator lost access");
+  }
+}
+
 async function runApprovalExecutionSmoke(baseUrl, internalToken, { adminToken, requesterId, approverId, suffix, runSql }) {
   const plugin = (route, body) => request(baseUrl, `/internal/plugin/approvals${route}`, { method: "POST", internalToken, body });
   const claim = async () => (await plugin("/claim", {})).claim;
@@ -1717,6 +1770,7 @@ async function runSmoke(baseUrl, internalToken, options = {}) {
   }
 
   if (options.runSql && internalToken) {
+    await runChatScheduleSmoke(baseUrl, internalToken, { adminToken, adminId: adminSlackUserId, memberId: memberSlackUserId, suffix, runSql: options.runSql });
     await runSpendingLimitSmoke(baseUrl, internalToken, { adminToken, adminId: adminSlackUserId, runSql: options.runSql });
   }
 

@@ -14,6 +14,11 @@ import {
 
 function stubOperantClient(decide: (toolName: string) => PolicyEffect): OperantClient {
   return {
+    createSchedule: async () => assert.fail("not used here"),
+    attachSchedule: async () => assert.fail("not used here"),
+    listSchedules: async () => assert.fail("not used here"),
+    cancelSchedule: async () => assert.fail("not used here"),
+    startScheduledRun: async () => assert.fail("not used here"),
     checkSpending: async () => ({ limited: false, refusal: null, alerts: [], adminSlackUserIds: [] }),
     recordSpending: async () => ({ limited: false, refusal: null, alerts: [], adminSlackUserIds: [] }),
     requestApproval: async () => ({ status: "no_approval_rule", action: "", resource: "" }),

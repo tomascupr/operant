@@ -1060,6 +1060,7 @@ function renderWorkflows(items) {
   renderTable($("workflows-result"), [
     { label: "Name", key: "name" },
     { label: "Schedule", render: (row) => text(row.schedule_kind === "every" ? `every ${row.schedule_expression}` : row.schedule_expression) },
+    { label: "Created by", key: "owner_principal_id" },
     { label: "Channel", render: (row) => text(row.target_channel) },
     { label: "Status", render: (row) => {
       const pill = statusPill(row.materialization_status, WORKFLOW_STATUS_TONE[row.materialization_status] ?? "pending");
@@ -1068,6 +1069,14 @@ function renderWorkflows(items) {
     } },
     { label: "", render: (row) => {
       const wrap = el("div", { className: "actions" });
+      // Tasks from chat can only be stopped here.
+      if (row.delivery) {
+        if (!row.enabled) return wrap;
+        const stop = el("button", { type: "button", className: "ghost-button", textContent: "Stop" });
+        stop.addEventListener("click", () => applyWorkflow(row.id, false));
+        wrap.append(stop);
+        return wrap;
+      }
       const toggle = el("button", { type: "button", className: "ghost-button", textContent: row.enabled ? "Disable" : "Enable" });
       toggle.addEventListener("click", () => applyWorkflow(row.id, !row.enabled));
       const apply = el("button", { type: "button", className: "ghost-button", textContent: "Apply" });

@@ -197,7 +197,7 @@ export async function decideApproval(pool: Database, input: {
   const { workspace, approvalId, status, actor } = input;
   return withTransaction(pool, async (client) => {
     const pending = await client.query(
-      `SELECT payload
+      `SELECT payload, requested_by_user_id
        FROM approvals
        WHERE id = $1 AND workspace_id = $2 AND status = 'pending'
          AND (expires_at IS NULL OR expires_at > now())
@@ -236,6 +236,10 @@ export async function decideApproval(pool: Database, input: {
       return { statusCode, body };
     };
 
+    // Separation of duties. Denying your own request is allowed: that is just cancelling it.
+    if (status === "approved" && actor.userId && pending.rows[0].requested_by_user_id === actor.userId) {
+      return await refuse("self_approval", 403, { error: "You cannot approve your own request" });
+    }
     if (requiredApprovers.length < 1 || minApprovals > requiredApprovers.length) {
       return await refuse("invalid_approval_requirement", 409, {
         error: "Approval is missing a valid configured approver requirement", requiredApprovers, minApprovals,
@@ -283,6 +287,6 @@ export async function decideApproval(pool: Database, input: {
         [approvalId, workspace.id],
       );
     await record(settled ? `approval.${status}` : "approval.approval_recorded", { approvalsReceived });
-    return { statusCode: 200, body: { ...result.rows[0], approvalDecision: { status, approvalsReceived, minApprovals } } };
+    return { statusCode: 200, body: { ...result.rows[0], approvalDecision: { status: settled ? status : "pending", approvalsReceived, minApprovals } } };
   });
 }

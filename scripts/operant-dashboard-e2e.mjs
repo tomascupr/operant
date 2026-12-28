@@ -678,13 +678,22 @@ async function runDashboardE2E() {
   report.checks.push("Pipedream marketplace search, sub-processor disclosure confirm, action preview, connect link, and account status rendered");
 
   await page.evaluate(`document.querySelector('[data-view-target="approvals-view"]').click()`);
+  // Nobody can approve their own request, so the owner decides one the member made.
+  const memberSession = await request(baseUrl, "/api/auth/login", { method: "POST", body: { slackUserId: member, adminLoginToken } });
+  const memberApproval = await request(baseUrl, "/api/approvals", {
+    method: "POST",
+    token: memberSession.token,
+    body: { action: "exec:shell", resource: "cloud-computer", payload: { reason: "dashboard e2e member approval" } },
+  });
   await submitForm(page, "#approval-form", {
     action: "exec:shell",
     resource: "cloud-computer",
     reason: "dashboard e2e approval",
   });
   await page.waitForText("#approvals-result", "exec:shell");
-  await page.evaluate(`document.querySelector('#approvals-result button[data-status="approved"]').click()`);
+  const approveMember = `#approvals-result button[data-status="approved"][data-approval-id="${memberApproval.id}"]`;
+  await page.waitForSelector(approveMember);
+  await page.evaluate(`document.querySelector('${approveMember}').click()`);
   await page.waitForText("#approval-result", "approved");
   report.checks.push("approval created and approved through dashboard");
 

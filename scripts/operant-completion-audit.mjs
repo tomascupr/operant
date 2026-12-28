@@ -1448,6 +1448,7 @@ async function main() {
     ["approval payload redaction", /redactRecordForPersistence\(input\.payload\)/],
     ["approval create audit in transaction", /createApproval\([\s\S]*?withTransaction\([\s\S]*?INSERT INTO approvals[\s\S]*?record\(db, "approval\.requested"/],
     ["approval decision transaction", /decideApproval\([\s\S]*?withTransaction\([\s\S]*?FOR UPDATE/],
+    ["approval self-approval denial", /requested_by_user_id === actor\.userId[\s\S]*?"self_approval", 403/],
     ["approval duplicate decision denial", /duplicate_decision[\s\S]*Approval decision already recorded/],
     ["approved call encrypted at rest", /encryptSecret\(request, execution\.masterKey\)/],
     ["approval claimed once", /claimApproval\([\s\S]*?FOR UPDATE SKIP LOCKED/],

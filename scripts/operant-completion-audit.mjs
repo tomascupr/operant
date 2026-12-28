@@ -89,6 +89,8 @@ const composeEvidenceInputs = [
   "apps/control-plane/src/openclaw-ops.ts",
   "apps/control-plane/src/approvals.ts",
   "apps/control-plane/src/audit.ts",
+  "apps/control-plane/src/schedules.ts",
+  "apps/control-plane/src/spending.ts",
   "apps/control-plane/src/server.ts",
   "apps/control-plane/src/openclaw-config.ts",
   "apps/control-plane/src/policy.ts",
@@ -1283,6 +1285,11 @@ async function main() {
   await adminListProjectionCheck();
   await serverSqlProjectionCheck("apps/control-plane/src/server.ts");
   await serverSqlProjectionCheck("apps/control-plane/src/approvals.ts");
+  await serverSqlProjectionCheck("apps/control-plane/src/schedules.ts");
+  await serverSqlProjectionCheck("apps/control-plane/src/spending.ts");
+  await patternCheck("security", "plugin endpoint authentication", "apps/control-plane/src/server.ts", [
+    ["one gate before every plugin route", /async function route\([^\n]*\n[^\n]*\n[^\n]*\n\s*if \(url\.pathname\.startsWith\("\/internal\/plugin\/"\) && !isAuthorizedInternalRequest\(req\)\) \{\s*sendJson\(res, 401/],
+  ]);
   await patternCheck("security", "admin login bootstrap secret", "apps/control-plane/src/server.ts", [
     ["admin login token env", /OPERANT_ADMIN_LOGIN_TOKEN/],
     ["admin token constant-time compare", /adminLoginTokenValidation[\s\S]*timingSafeEqualString/],
@@ -1322,7 +1329,6 @@ async function main() {
     ["credential transaction rollback", /handleCredentials[\s\S]*await client\.query\("ROLLBACK"\)\.catch/],
   ]);
   await patternCheck("security", "admin mutation transactional write boundaries", "apps/control-plane/src/server.ts", [
-    ["approval create transaction begin", /handleCreateApproval[\s\S]*await client\.query\("BEGIN"\)/],
     ["approval create action/resource validation", /handleCreateApproval[\s\S]*action: policyIdentifierSchema[\s\S]*resource: policyIdentifierSchema/],
     ["integration credential transaction begin", /handleUpsertIntegrationCredential[\s\S]*await client\.query\("BEGIN"\)/],
     ["integration credential write in transaction", /handleUpsertIntegrationCredential[\s\S]*upsertCredential\(client/],

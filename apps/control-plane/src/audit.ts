@@ -1,14 +1,25 @@
 import type { Database } from "./db.js";
 import { redactRecordForPersistence } from "./redaction.js";
+import type { ChatPlatform } from "./schema.js";
 
 export type Queryable = Pick<Database, "query">;
+export type Workspace = { id: string; company_id: string };
+export type AuditActor = { actorUserId?: string | null; actorSlackUserId?: string | null; actorTeamsAadUserId?: string | null };
+export type ChatPrincipal = {
+  platform: ChatPlatform;
+  principalId: string;
+};
 
-export async function audit(pool: Queryable, input: {
+export function principalAuditIds(principal: ChatPrincipal | null): { actorSlackUserId: string | null; actorTeamsAadUserId: string | null } {
+  return {
+    actorSlackUserId: principal?.platform === "slack" ? principal.principalId : null,
+    actorTeamsAadUserId: principal?.platform === "msteams" ? principal.principalId : null,
+  };
+}
+
+export async function audit(pool: Queryable, input: AuditActor & {
   companyId?: string;
   workspaceId?: string;
-  actorUserId?: string | null;
-  actorSlackUserId?: string | null;
-  actorTeamsAadUserId?: string | null;
   eventType: string;
   resourceType: string;
   resourceId?: string;

@@ -15,7 +15,8 @@ export interface ChatMessage {
   text: string;
   // Untrusted text (model-written arguments, app output), always shown literally.
   literal?: string;
-  buttons?: Array<{ label: string; decision: "approved" | "denied"; approvalId: string }>;
+  // Adds Approve and Deny buttons for this approval.
+  approvalId?: string;
 }
 
 export interface ApprovalDependencies {
@@ -40,15 +41,15 @@ export function renderChatPayload(channel: string, message: ChatMessage) {
       elements: [{ type: "rich_text_preformatted", elements: [{ type: "text", text: message.literal }] }],
     });
   }
-  if (message.buttons) {
+  if (message.approvalId) {
     blocks.push({
       type: "actions",
-      elements: message.buttons.map(({ label, decision, approvalId }) => ({
+      elements: [["approved", "Approve", "primary"], ["denied", "Deny", "danger"]].map(([decision, label, style]) => ({
         type: "button",
         action_id: `${APPROVAL_NAMESPACE}:${decision}`,
-        value: approvalId,
+        value: message.approvalId,
         text: { type: "plain_text", text: label },
-        style: decision === "approved" ? "primary" : "danger",
+        style,
       })),
     });
   }
@@ -65,10 +66,7 @@ export function buildApprovalCard(ticket: ApprovalTicket, request: { principalId
   return {
     text: `*Approval needed:* ${request.toolName}\nAsked by ${mention(request.principalId)}, and will run with their connected account.${needed}`,
     literal: preview,
-    buttons: [
-      { label: "Approve", decision: "approved", approvalId: ticket.approvalId },
-      { label: "Deny", decision: "denied", approvalId: ticket.approvalId },
-    ],
+    approvalId: ticket.approvalId,
   };
 }
 
@@ -202,6 +200,6 @@ function resultText(result: PipedreamToolCallResult): string {
   return (result.content ?? []).map((block) => block.text ?? JSON.stringify(block)).join("\n");
 }
 
-function errorMessage(error: unknown): string {
+export function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }

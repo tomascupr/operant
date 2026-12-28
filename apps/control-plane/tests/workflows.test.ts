@@ -460,7 +460,7 @@ test("POST /api/workflows/:id/apply re-materializes a drifted workflow by re-add
       assert.equal(updates[0][1], "cron-job-1");
       assert.ok(auditRows.some((row) => row[5] === "workflow.applied"));
       assert.ok(
-        calls.some((c) => /FROM scheduled_workflows WHERE id = \$1 AND workspace_id = \$2 FOR UPDATE/.test(c.sql)),
+        calls.some((c) => /FROM scheduled_workflows WHERE id = \$1 AND workspace_id = \$2 AND delivery IS NULL FOR UPDATE/.test(c.sql)),
         "apply must lock the row with SELECT ... FOR UPDATE",
       );
     });
@@ -603,7 +603,7 @@ test("DELETE /api/workflows/:id removes the gateway job first, then the row, and
       assert.ok(deleted);
       assert.ok(auditRows.some((row) => row[5] === "workflow.deleted"));
       assert.ok(
-        calls.some((c) => /SELECT openclaw_cron_id FROM scheduled_workflows WHERE id = \$1 AND workspace_id = \$2 FOR UPDATE/.test(c.sql)),
+        calls.some((c) => /SELECT openclaw_cron_id FROM scheduled_workflows WHERE id = \$1 AND workspace_id = \$2 AND delivery IS NULL FOR UPDATE/.test(c.sql)),
         "delete must lock the row with SELECT ... FOR UPDATE so it serializes against apply",
       );
     });

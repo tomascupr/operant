@@ -1,5 +1,6 @@
 import { jsonResult } from "openclaw/plugin-sdk/core";
 import { Type } from "typebox";
+import { errorMessage } from "./approvals.js";
 import type { ApprovalOrigin, OperantClient, ScheduleInput, ScheduledRunDecision } from "./operant-client.js";
 import type { createSpendingGuard } from "./spending.js";
 
@@ -55,7 +56,7 @@ function cronSchedule({ scheduleKind, scheduleExpression, timezone }: Schedule) 
   return { kind: "cron", expr: scheduleExpression, tz: timezone };
 }
 
-const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error)).slice(0, 500);
+const errorText = (error: unknown) => errorMessage(error).slice(0, 500);
 const failed = (error: unknown) => jsonResult({ error: "schedule_failed", message: errorText(error) });
 
 export function createScheduler({ operantClient, spending, getCron, log }: ScheduleDependencies) {
@@ -118,32 +119,30 @@ export function createScheduler({ operantClient, spending, getCron, log }: Sched
         const schedule = parseSchedule(params);
         if (typeof schedule === "string") return jsonResult({ error: "invalid_schedule", message: schedule });
         const { sessionKey: _sessionKey, ...delivery } = origin;
+        let taskId: string | undefined;
         let jobId: string | null = null;
         try {
           // Operant saves the task first and returns the text with secrets removed.
           const task = await operantClient.createSchedule({ principalId, name: params.name, message: params.instructions, ...schedule, delivery });
-          try {
-            const job = (await cron.add({
-              name: task.name,
-              description: "Scheduled from chat through Operant",
-              enabled: true,
-              schedule: cronSchedule(schedule),
-              sessionTarget: "isolated",
-              wakeMode: "now",
-              payload: { kind: "agentTurn", message: task.message },
-              delivery: { mode: "announce", ...delivery },
-            })) as { id: string; state?: { nextRunAtMs?: number } };
-            jobId = job.id;
-            const { attached } = await operantClient.attachSchedule({ id: task.id, jobId });
-            if (!attached) throw new Error("The task was stopped while it was being scheduled.");
-            const nextRun = job.state?.nextRunAtMs;
-            return jsonResult({ status: "scheduled", id: task.id, name: task.name, nextRunAt: nextRun ? new Date(nextRun).toISOString() : null });
-          } catch (error) {
-            await removeJob(jobId);
-            await operantClient.attachSchedule({ id: task.id, jobId: null, error: errorText(error) }).catch(() => undefined);
-            throw error;
-          }
+          taskId = task.id;
+          const job = (await cron.add({
+            name: task.name,
+            description: "Scheduled from chat through Operant",
+            enabled: true,
+            schedule: cronSchedule(schedule),
+            sessionTarget: "isolated",
+            wakeMode: "now",
+            payload: { kind: "agentTurn", message: task.message },
+            delivery: { mode: "announce", ...delivery },
+          })) as { id: string; state?: { nextRunAtMs?: number } };
+          jobId = job.id;
+          const { attached } = await operantClient.attachSchedule({ id: taskId, jobId });
+          if (!attached) throw new Error("The task was stopped while it was being scheduled.");
+          const nextRun = job.state?.nextRunAtMs;
+          return jsonResult({ status: "scheduled", id: taskId, name: task.name, nextRunAt: nextRun ? new Date(nextRun).toISOString() : null });
         } catch (error) {
+          await removeJob(jobId);
+          if (taskId) await operantClient.attachSchedule({ id: taskId, jobId: null, error: errorText(error) }).catch(() => undefined);
           return failed(error);
         }
       },

@@ -126,11 +126,10 @@ export default definePluginEntry({
     // Registers a tool that acts as the person in chat or, in a scheduled run, as whoever set
     // it up. That is looked up when the tool runs, after the run was allowed to start.
     const registerPersonalTool = (build: (principalId: string | null, ctx: OpenClawPluginToolContext) => AnyAgentTool) =>
-      api.registerTool((ctx) => {
-        const tool = build(ctx.requesterSenderId ?? null, ctx);
-        if (ctx.requesterSenderId || !cronJobId(ctx.sessionKey)) return tool;
-        return { ...tool, execute: (toolCallId, params) => build(schedules.ownerOf(ctx.sessionKey), ctx).execute(toolCallId, params) };
-      });
+      api.registerTool((ctx) => ({
+        ...build(null, ctx),
+        execute: (toolCallId, params) => build(ctx.requesterSenderId ?? schedules.ownerOf(ctx.sessionKey), ctx).execute(toolCallId, params),
+      }));
 
     // Memory and skills tools only need the Operant base env, so register them before
     // the Pipedream wiring check (which may short-circuit the rest of registration).

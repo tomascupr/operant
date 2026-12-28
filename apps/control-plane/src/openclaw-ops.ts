@@ -117,9 +117,6 @@ export function openClawCheckCommandArgs(check: OpenClawCheckName, params: {
   return explicitGatewayArgChecks.has(check) ? openClawGatewayCommandArgs(args, params) : args;
 }
 
-// Build `openclaw cron add` args for a governed workflow. The agent's final text is
-// fallback-delivered to the target channel via --announce so a scheduled run actually
-// posts. Gateway --url/--token are appended separately by the caller.
 // OpenClaw's --channel is the chat platform and --to the destination. Passing a chat id as
 // --channel is accepted by `cron add`, but the job then has nowhere to deliver.
 function cronDeliveryArgs(target: string): string[] {
@@ -128,6 +125,9 @@ function cronDeliveryArgs(target: string): string[] {
   return ["--channel", "slack", "--to", `${/^[UW]/.test(target) ? "user" : "channel"}:${target}`];
 }
 
+// Build `openclaw cron add` args for a governed workflow. The agent's final text is
+// fallback-delivered to the target channel via --announce so a scheduled run actually
+// posts. Gateway --url/--token are appended separately by the caller.
 export function cronAddArgs(spec: CronJobSpec): string[] {
   const schedule = spec.scheduleKind === "cron" ? ["--cron", spec.scheduleExpression] : ["--every", spec.scheduleExpression];
   return [

@@ -5,7 +5,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { z, ZodError } from "zod";
 import { APPROVAL_COLUMNS, claimApproval, completeApproval, createApproval, decideApproval } from "./approvals.js";
-import { audit, type Queryable } from "./audit.js";
+import { audit, principalAuditIds, type ChatPrincipal, type Queryable } from "./audit.js";
 import { createSessionToken, hashSessionToken, readBearerToken } from "./auth.js";
 import { createRateLimiter } from "./rate-limit.js";
 import { createPool, runMigrations, type Database } from "./db.js";
@@ -29,10 +29,10 @@ import {
 } from "./openclaw-ops.js";
 import { evaluatePolicy, evaluateToolOnly, summarizeApprovalRequirement } from "./policy.js";
 import { createPipedreamConnectClientFromEnv, type PipedreamConnectClient } from "./pipedream.js";
-import { defaultRolePermissions, permissionMatches } from "./rbac.js";
+import { defaultRolePermissions, getUserPermissions, permissionMatches, userHasPermission } from "./rbac.js";
 import { redactRecordForPersistence } from "./redaction.js";
 import { applyRetentionPurge, applyRetentionWipe, buildRetentionExport, retentionWipeScopes } from "./retention.js";
-import { attachScheduleJob, canManageSchedules, createSchedule, listSchedules, startScheduledRun, stopSchedule } from "./schedules.js";
+import { attachScheduleJob, createSchedule, listSchedules, startScheduledRun, stopSchedule } from "./schedules.js";
 import { decryptSecret, encryptSecret, parseMasterKey } from "./secrets.js";
 import {
   approvalDecisionStatusSchema,
@@ -349,13 +349,6 @@ function resolvePluginPrincipal(rawId: string | null | undefined): ChatPrincipal
   return null;
 }
 
-function principalAuditIds(principal: ChatPrincipal | null): { actorSlackUserId: string | null; actorTeamsAadUserId: string | null } {
-  return {
-    actorSlackUserId: principal?.platform === "slack" ? principal.principalId : null,
-    actorTeamsAadUserId: principal?.platform === "msteams" ? principal.principalId : null,
-  };
-}
-
 function principalToolPolicyInput(principal: ChatPrincipal | null, userRoleNames: string[]) {
   const ids = principalAuditIds(principal);
   return {
@@ -379,11 +372,6 @@ async function loadPrincipalToolContext(
   ]);
   return { toolPolicies, roleNames };
 }
-
-type ChatPrincipal = {
-  platform: ChatPlatform;
-  principalId: string;
-};
 
 function actorChatPrincipal(req: IncomingMessage): ChatPrincipal | null {
   if (process.env.OPERANT_ALLOW_HEADER_AUTH !== "true") return null;
@@ -541,23 +529,6 @@ async function resolveSessionActor(pool: Queryable, req: IncomingMessage, worksp
 async function hasRoleAssignments(pool: Database, workspaceId: string): Promise<boolean> {
   const result = await pool.query("SELECT 1 FROM role_assignments WHERE workspace_id = $1 LIMIT 1", [workspaceId]);
   return Boolean(result.rowCount);
-}
-
-async function getUserPermissions(pool: Database, userId: string, workspaceId: string): Promise<Array<{ action: string; resource: string }>> {
-  const result = await pool.query(
-    `SELECT p.action, p.resource
-     FROM role_assignments ra
-     JOIN role_permissions rp ON rp.role_id = ra.role_id
-     JOIN permissions p ON p.id = rp.permission_id
-     WHERE ra.user_id = $1 AND (ra.workspace_id = $2 OR ra.workspace_id IS NULL)`,
-    [userId, workspaceId],
-  );
-  return result.rows;
-}
-
-async function userHasPermission(pool: Database, userId: string, workspaceId: string, requested: { action: string; resource: string }): Promise<boolean> {
-  const granted = await getUserPermissions(pool, userId, workspaceId);
-  return granted.some((permission) => permissionMatches(permission, requested));
 }
 
 async function loadSlackUserRoleNames(pool: Queryable, companyId: string, workspaceId: string, slackUserId: string): Promise<string[]> {
@@ -2434,10 +2405,6 @@ async function handleCreateApproval(context: RouteContext): Promise<void> {
 }
 
 async function handlePluginApprovalRequest({ req, res, state }: RouteContext): Promise<void> {
-  if (!isAuthorizedInternalRequest(req)) {
-    sendJson(res, 401, { error: "Unauthorized" });
-    return;
-  }
   const input = pluginApprovalRequestSchema.parse(await readJson(req));
   const workspace = await getWorkspace(state.pool);
   const principal = resolvePluginPrincipal(input.principalId);
@@ -2474,10 +2441,6 @@ async function handlePluginApprovalRequest({ req, res, state }: RouteContext): P
 }
 
 async function handlePluginApprovalDecision({ req, res, state }: RouteContext): Promise<void> {
-  if (!isAuthorizedInternalRequest(req)) {
-    sendJson(res, 401, { error: "Unauthorized" });
-    return;
-  }
   const input = z.object({
     approvalId: z.uuid(),
     status: approvalDecisionStatusSchema,
@@ -2516,10 +2479,6 @@ async function handlePluginApprovalDecision({ req, res, state }: RouteContext): 
 }
 
 async function handlePluginApprovalClaim({ req, res, state }: RouteContext): Promise<void> {
-  if (!isAuthorizedInternalRequest(req)) {
-    sendJson(res, 401, { error: "Unauthorized" });
-    return;
-  }
   const workspace = await getWorkspace(state.pool);
   const claim = await claimApproval(state.pool, {
     workspace,
@@ -2538,10 +2497,6 @@ async function handlePluginApprovalClaim({ req, res, state }: RouteContext): Pro
 }
 
 async function handlePluginApprovalComplete({ req, res, state }: RouteContext): Promise<void> {
-  if (!isAuthorizedInternalRequest(req)) {
-    sendJson(res, 401, { error: "Unauthorized" });
-    return;
-  }
   const input = z.object({
     approvalId: z.uuid(),
     outcome: z.enum(["succeeded", "failed", "unconfirmed"]),
@@ -2551,10 +2506,6 @@ async function handlePluginApprovalComplete({ req, res, state }: RouteContext): 
 }
 
 async function handlePluginSpendingCheck({ req, res, state }: RouteContext): Promise<void> {
-  if (!isAuthorizedInternalRequest(req)) {
-    sendJson(res, 401, { error: "Unauthorized" });
-    return;
-  }
   const { principalId } = z.object({ principalId: chatPrincipalIdSchema.nullable() }).parse(await readJson(req));
   const workspace = await getWorkspace(state.pool);
   const status = await spendingStatus(state.pool, workspace, principalId);
@@ -2572,10 +2523,6 @@ async function handlePluginSpendingCheck({ req, res, state }: RouteContext): Pro
 }
 
 async function handlePluginSpendingRecord({ req, res, state }: RouteContext): Promise<void> {
-  if (!isAuthorizedInternalRequest(req)) {
-    sendJson(res, 401, { error: "Unauthorized" });
-    return;
-  }
   const input = pluginSpendingRecordSchema.parse(await readJson(req));
   const workspace = await getWorkspace(state.pool);
   await recordSpending(state.pool, workspace.id, input);
@@ -2583,10 +2530,6 @@ async function handlePluginSpendingRecord({ req, res, state }: RouteContext): Pr
 }
 
 async function handlePluginSchedule({ req, res, url, state }: RouteContext): Promise<void> {
-  if (!isAuthorizedInternalRequest(req)) {
-    sendJson(res, 401, { error: "Unauthorized" });
-    return;
-  }
   const body = await readJson(req);
   const workspace = await getWorkspace(state.pool);
   const operation = url.pathname.split("/").pop();
@@ -2610,7 +2553,8 @@ async function handlePluginSchedule({ req, res, url, state }: RouteContext): Pro
     sendJson(res, 201, await createSchedule(state.pool, workspace, principal, pluginScheduleCreateSchema.parse(body)));
     return;
   }
-  const manager = await canManageSchedules(state.pool, workspace, principalId);
+  const user = await findChatUser(state.pool, workspace.company_id, principal);
+  const manager = Boolean(user) && await userHasPermission(state.pool, user!.id, workspace.id, MANAGE_WORKFLOWS);
   if (operation === "list") {
     const { everyone } = z.object({ everyone: z.boolean().default(false) }).parse(body);
     if (everyone && !manager) {
@@ -2621,10 +2565,16 @@ async function handlePluginSchedule({ req, res, url, state }: RouteContext): Pro
     return;
   }
   const { id } = z.object({ id: z.uuid() }).parse(body);
-  const stopped = await stopSchedule(state.pool, workspace, principal, id, manager);
+  const stopped = await stopSchedule(state.pool, workspace, id, {
+    ownerId: manager ? null : principalId,
+    actor: principalAuditIds(principal),
+    source: "chat",
+  });
   if (!stopped) sendJson(res, 404, { error: "No active scheduled task with that ID that this person can stop" });
   else sendJson(res, 200, stopped);
 }
+
+const MANAGE_WORKFLOWS = { action: "workflow:write", resource: "workflow" };
 
 async function findChatUser(db: Queryable, companyId: string, principal: ChatPrincipal): Promise<{ id: string; teams_aad_user_id: string | null } | null> {
   const column = principal.platform === "slack" ? "slack_user_id" : "teams_aad_user_id";
@@ -3135,10 +3085,6 @@ async function handleOpenClawEvent({ req, res, state }: RouteContext): Promise<v
 }
 
 async function handlePluginUserContext({ req, res, state }: RouteContext): Promise<void> {
-  if (!isAuthorizedInternalRequest(req)) {
-    sendJson(res, 401, { error: "Unauthorized" });
-    return;
-  }
   const input = pluginUserContextRequestSchema.parse(await readJson(req));
   const workspace = await getWorkspace(state.pool);
   // Pipedream tooling is Slack-only for v1, so the plugin user-context lookup
@@ -3162,10 +3108,6 @@ async function handlePluginUserContext({ req, res, state }: RouteContext): Promi
 }
 
 async function handlePluginPolicyCheck({ req, res, state }: RouteContext): Promise<void> {
-  if (!isAuthorizedInternalRequest(req)) {
-    sendJson(res, 401, { error: "Unauthorized" });
-    return;
-  }
   const input = pluginPolicyCheckRequestSchema.parse(await readJson(req));
   const workspace = await getWorkspace(state.pool);
   const principal = resolvePluginPrincipal(input.principalId);
@@ -3196,10 +3138,6 @@ async function handlePluginPolicyCheck({ req, res, state }: RouteContext): Promi
 }
 
 async function handlePluginPipedreamSearchApps({ req, res, state }: RouteContext): Promise<void> {
-  if (!isAuthorizedInternalRequest(req)) {
-    sendJson(res, 401, { error: "Unauthorized" });
-    return;
-  }
   const input = z.object({
     q: z.string().trim().min(1).max(120).optional(),
     limit: z.number().int().min(1).max(50).default(20),
@@ -3219,10 +3157,6 @@ async function handlePluginPipedreamSearchApps({ req, res, state }: RouteContext
 }
 
 async function handlePluginPipedreamConnectToken({ req, res, state }: RouteContext): Promise<void> {
-  if (!isAuthorizedInternalRequest(req)) {
-    sendJson(res, 401, { error: "Unauthorized" });
-    return;
-  }
   const input = z.object({
     principalId: chatPrincipalIdSchema,
     appSlug: pipedreamAppSlugSchema.optional(),
@@ -3269,10 +3203,6 @@ async function handlePluginPipedreamConnectToken({ req, res, state }: RouteConte
 }
 
 async function handlePluginPipedreamAccounts({ req, res }: RouteContext): Promise<void> {
-  if (!isAuthorizedInternalRequest(req)) {
-    sendJson(res, 401, { error: "Unauthorized" });
-    return;
-  }
   const input = z.object({
     principalId: chatPrincipalIdSchema,
     app: pipedreamAppSlugSchema.optional(),
@@ -3642,9 +3572,10 @@ const WORKFLOW_COLUMNS = `id, owner_principal_id, owner_platform, name, descript
   materialization_status, materialization_error, last_materialized_at, delivery, created_at, updated_at`;
 
 // People's own chat tasks can be private, so only their creator and admins see them.
-async function visibleWorkflows(pool: Database, workspace: { id: string; company_id: string }, viewerId: string | null | undefined, rows: any[]) {
-  if (!rows.some((row) => row.delivery) || await canManageSchedules(pool, workspace, viewerId)) return rows;
-  return rows.filter((row) => !row.delivery || row.owner_principal_id === viewerId);
+async function visibleWorkflows(pool: Database, workspaceId: string, viewer: Authorized, rows: any[]) {
+  if (!rows.some((row) => row.delivery)) return rows;
+  if (viewer.actorUserId && await userHasPermission(pool, viewer.actorUserId, workspaceId, MANAGE_WORKFLOWS)) return rows;
+  return rows.filter((row) => !row.delivery || row.owner_principal_id === viewer.actorPrincipalId);
 }
 
 function workflowCronParams(workspace: { openclaw_gateway_url?: string | null }) {
@@ -3744,13 +3675,13 @@ async function handleListWorkflows(context: RouteContext): Promise<void> {
     `SELECT ${WORKFLOW_COLUMNS} FROM scheduled_workflows WHERE workspace_id = $1 ORDER BY created_at DESC`,
     [workspace.id],
   );
-  sendJson(res, 200, { items: await visibleWorkflows(state.pool, workspace, allowed.actorPrincipalId, rows.rows) });
+  sendJson(res, 200, { items: await visibleWorkflows(state.pool, workspace.id, allowed, rows.rows) });
 }
 
 async function handleCreateWorkflow(context: RouteContext): Promise<void> {
   const { req, res, state } = context;
   const workspace = await getWorkspace(state.pool);
-  const allowed = await requirePermissionForWorkspace(context, workspace, { action: "workflow:write", resource: "workflow" });
+  const allowed = await requirePermissionForWorkspace(context, workspace, MANAGE_WORKFLOWS);
   if (!allowed.ok) return;
   if (!allowed.actorPrincipalId || !allowed.actorChatPlatform) {
     sendJson(res, 400, { error: "missing_principal_context" });
@@ -3814,7 +3745,7 @@ async function handleCreateWorkflow(context: RouteContext): Promise<void> {
 async function handleApplyWorkflow(context: RouteContext): Promise<void> {
   const { req, res, url, state } = context;
   const workspace = await getWorkspace(state.pool);
-  const allowed = await requirePermissionForWorkspace(context, workspace, { action: "workflow:write", resource: "workflow" });
+  const allowed = await requirePermissionForWorkspace(context, workspace, MANAGE_WORKFLOWS);
   if (!allowed.ok) return;
   const idResult = z.uuid().safeParse(url.pathname.split("/")[3]);
   if (!idResult.success) {
@@ -3828,7 +3759,7 @@ async function handleApplyWorkflow(context: RouteContext): Promise<void> {
   try {
     await client.query("BEGIN");
     const existing = await client.query(
-      `SELECT ${WORKFLOW_COLUMNS} FROM scheduled_workflows WHERE id = $1 AND workspace_id = $2 FOR UPDATE`,
+      `SELECT ${WORKFLOW_COLUMNS} FROM scheduled_workflows WHERE id = $1 AND workspace_id = $2 AND delivery IS NULL FOR UPDATE`,
       [idResult.data, workspace.id],
     );
     if (!existing.rowCount) {
@@ -3837,16 +3768,6 @@ async function handleApplyWorkflow(context: RouteContext): Promise<void> {
       return;
     }
     let current = existing.rows[0];
-    if (current.delivery) {
-      await client.query("ROLLBACK");
-      if (input.enabled !== false) {
-        sendJson(res, 409, { error: "This task was scheduled from chat. Its creator can schedule it again there." });
-        return;
-      }
-      await stopSchedule(state.pool, workspace, { platform: allowed.actorChatPlatform ?? "slack", principalId: allowed.actorPrincipalId ?? "" }, current.id, true, "dashboard");
-      sendJson(res, 200, { workflow: { ...current, enabled: false, materialization_status: "disabled" }, apply: { status: "disabled", ok: true, command: [], exitCode: 0, stderr: "" } });
-      return;
-    }
     if (typeof input.enabled === "boolean" && input.enabled !== current.enabled) {
       const flipped = await client.query(
         `UPDATE scheduled_workflows SET enabled = $2, updated_at = now() WHERE id = $1 RETURNING ${WORKFLOW_COLUMNS}`,
@@ -3877,10 +3798,31 @@ async function handleApplyWorkflow(context: RouteContext): Promise<void> {
   }
 }
 
+// Tasks from chat have no job Operant can apply or delete, so stopping is all the dashboard does.
+async function handleStopWorkflow(context: RouteContext): Promise<void> {
+  const { res, url, state } = context;
+  const workspace = await getWorkspace(state.pool);
+  const allowed = await requirePermissionForWorkspace(context, workspace, MANAGE_WORKFLOWS);
+  if (!allowed.ok) return;
+  const idResult = z.uuid().safeParse(url.pathname.split("/")[3]);
+  if (!idResult.success) {
+    sendJson(res, 400, { error: "Invalid workflow id" });
+    return;
+  }
+  const { actorUserId, actorSlackUserId, actorTeamsAadUserId } = allowed;
+  const stopped = await stopSchedule(state.pool, workspace, idResult.data, {
+    ownerId: null,
+    actor: { actorUserId, actorSlackUserId, actorTeamsAadUserId },
+    source: "dashboard",
+  });
+  if (!stopped) sendJson(res, 404, { error: "No active task from chat with that ID" });
+  else sendJson(res, 200, { id: idResult.data, name: stopped.name });
+}
+
 async function handleDeleteWorkflow(context: RouteContext): Promise<void> {
   const { res, url, state } = context;
   const workspace = await getWorkspace(state.pool);
-  const allowed = await requirePermissionForWorkspace(context, workspace, { action: "workflow:write", resource: "workflow" });
+  const allowed = await requirePermissionForWorkspace(context, workspace, MANAGE_WORKFLOWS);
   if (!allowed.ok) return;
   const idResult = z.uuid().safeParse(url.pathname.split("/")[3]);
   if (!idResult.success) {
@@ -3893,7 +3835,7 @@ async function handleDeleteWorkflow(context: RouteContext): Promise<void> {
   try {
     await client.query("BEGIN");
     const existing = await client.query(
-      `SELECT openclaw_cron_id FROM scheduled_workflows WHERE id = $1 AND workspace_id = $2 FOR UPDATE`,
+      `SELECT openclaw_cron_id FROM scheduled_workflows WHERE id = $1 AND workspace_id = $2 AND delivery IS NULL FOR UPDATE`,
       [idResult.data, workspace.id],
     );
     if (!existing.rowCount) {
@@ -3972,15 +3914,14 @@ async function handleReconcileWorkflows(context: RouteContext): Promise<void> {
     return;
   }
   const observed = new Map(extractOpenClawCronObservations(result.json).map((job) => [job.id, job]));
+  // Tasks from chat are left out: their job is gone once it has run or been stopped.
   const rows = await state.pool.query(
-    `SELECT ${WORKFLOW_COLUMNS} FROM scheduled_workflows WHERE workspace_id = $1 AND openclaw_cron_id IS NOT NULL`,
+    `SELECT ${WORKFLOW_COLUMNS} FROM scheduled_workflows WHERE workspace_id = $1 AND openclaw_cron_id IS NOT NULL AND delivery IS NULL`,
     [workspace.id],
   );
   let reconciled = 0;
   let drift = 0;
   for (const row of rows.rows) {
-    // A chat task's job is gone once it has run or been stopped.
-    if (row.delivery) continue;
     const job = observed.get(row.openclaw_cron_id);
     const jobMissing = !job;
     let status: string;
@@ -4014,14 +3955,10 @@ async function handleReconcileWorkflows(context: RouteContext): Promise<void> {
     `SELECT ${WORKFLOW_COLUMNS} FROM scheduled_workflows WHERE workspace_id = $1 ORDER BY created_at DESC`,
     [workspace.id],
   );
-  sendJson(res, 200, { ok: true, observedJobs: observed.size, reconciled, drift, items: await visibleWorkflows(state.pool, workspace, allowed.actorPrincipalId, fresh.rows) });
+  sendJson(res, 200, { ok: true, observedJobs: observed.size, reconciled, drift, items: await visibleWorkflows(state.pool, workspace.id, allowed, fresh.rows) });
 }
 
 async function handlePluginMemoryWrite({ req, res, state }: RouteContext): Promise<void> {
-  if (!isAuthorizedInternalRequest(req)) {
-    sendJson(res, 401, { error: "Unauthorized" });
-    return;
-  }
   const input = pluginMemoryWriteSchema.parse(await readJson(req));
   const principal = resolvePluginPrincipal(input.principalId);
   if (!principal) {
@@ -4049,10 +3986,6 @@ async function handlePluginMemoryWrite({ req, res, state }: RouteContext): Promi
 }
 
 async function handlePluginMemorySearch({ req, res, state }: RouteContext): Promise<void> {
-  if (!isAuthorizedInternalRequest(req)) {
-    sendJson(res, 401, { error: "Unauthorized" });
-    return;
-  }
   const input = pluginMemorySearchSchema.parse(await readJson(req));
   const principal = resolvePluginPrincipal(input.principalId);
   if (!principal) {
@@ -4079,10 +4012,6 @@ async function handlePluginMemorySearch({ req, res, state }: RouteContext): Prom
 }
 
 async function handlePluginSkillSearch({ req, res, state }: RouteContext): Promise<void> {
-  if (!isAuthorizedInternalRequest(req)) {
-    sendJson(res, 401, { error: "Unauthorized" });
-    return;
-  }
   const input = pluginSkillSearchSchema.parse(await readJson(req));
   const principal = resolvePluginPrincipal(input.principalId);
   if (!principal) {
@@ -4454,6 +4383,11 @@ async function serveStatic(res: ServerResponse, requestPath: string): Promise<vo
 
 async function route(context: RouteContext): Promise<void> {
   const { req, res, url, state } = context;
+  // These endpoints act for whichever person the plugin names, so none may skip this.
+  if (url.pathname.startsWith("/internal/plugin/") && !isAuthorizedInternalRequest(req)) {
+    sendJson(res, 401, { error: "Unauthorized" });
+    return;
+  }
   if (req.method === "GET" && url.pathname === "/healthz") {
     sendJson(res, 200, { ok: true, service: "operant-policy-audit" });
     return;
@@ -4513,6 +4447,7 @@ async function route(context: RouteContext): Promise<void> {
   if (req.method === "POST" && url.pathname === "/api/workflows") return handleCreateWorkflow(context);
   if (req.method === "POST" && url.pathname === "/api/workflows/sync") return handleReconcileWorkflows(context);
   if (req.method === "POST" && /^\/api\/workflows\/[^/]+\/apply$/.test(url.pathname)) return handleApplyWorkflow(context);
+  if (req.method === "POST" && /^\/api\/workflows\/[^/]+\/stop$/.test(url.pathname)) return handleStopWorkflow(context);
   if (req.method === "DELETE" && /^\/api\/workflows\/[^/]+$/.test(url.pathname)) return handleDeleteWorkflow(context);
   if (req.method === "GET" && url.pathname.startsWith("/internal/openclaw/secrets/")) return handleSecret(context);
   if (req.method === "POST" && url.pathname === "/internal/openclaw/events") return handleOpenClawEvent(context);

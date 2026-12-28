@@ -1073,7 +1073,7 @@ function renderWorkflows(items) {
       if (row.delivery) {
         if (!row.enabled) return wrap;
         const stop = el("button", { type: "button", className: "ghost-button", textContent: "Stop" });
-        stop.addEventListener("click", () => applyWorkflow(row.id, false));
+        stop.addEventListener("click", () => stopWorkflow(row.id));
         wrap.append(stop);
         return wrap;
       }
@@ -1110,6 +1110,16 @@ async function applyWorkflow(id, enabled) {
     const body = typeof enabled === "boolean" ? JSON.stringify({ enabled }) : "{}";
     const data = await request(`/api/workflows/${id}/apply`, { method: "POST", body });
     reportApply(data.apply);
+    await loadWorkflows();
+  } catch (error) {
+    toast(error.message);
+  }
+}
+
+async function stopWorkflow(id) {
+  try {
+    const { name } = await request(`/api/workflows/${id}/stop`, { method: "POST", body: "{}" });
+    toast(`Stopped "${name}".`);
     await loadWorkflows();
   } catch (error) {
     toast(error.message);

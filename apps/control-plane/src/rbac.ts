@@ -1,4 +1,4 @@
-import type { Queryable } from "./audit.js";
+import type { Queryable, Workspace } from "./audit.js";
 import type { Permission, RoleName } from "./schema.js";
 
 export const defaultPermissions: Permission[] = [
@@ -106,6 +106,23 @@ export function permissionMatches(granted: Pick<Permission, "action" | "resource
   return actionMatches && resourceMatches;
 }
 
+export async function getUserPermissions(db: Queryable, userId: string, workspaceId: string): Promise<Array<{ action: string; resource: string }>> {
+  const result = await db.query(
+    `SELECT p.action, p.resource
+     FROM role_assignments ra
+     JOIN role_permissions rp ON rp.role_id = ra.role_id
+     JOIN permissions p ON p.id = rp.permission_id
+     WHERE ra.user_id = $1 AND (ra.workspace_id = $2 OR ra.workspace_id IS NULL)`,
+    [userId, workspaceId],
+  );
+  return result.rows;
+}
+
+export async function userHasPermission(db: Queryable, userId: string, workspaceId: string, requested: { action: string; resource: string }): Promise<boolean> {
+  const granted = await getUserPermissions(db, userId, workspaceId);
+  return granted.some((permission) => permissionMatches(permission, requested));
+}
+
 export function hasPermission(roleNames: RoleName[], requested: Pick<Permission, "action" | "resource">): boolean {
   return roleNames.some((role) => {
     const grants = defaultRolePermissions[role] ?? [];
@@ -114,7 +131,7 @@ export function hasPermission(roleNames: RoleName[], requested: Pick<Permission,
 }
 
 // Reads the database, so custom roles count too.
-export async function slackUserIdsWithPermission(db: Queryable, workspace: { id: string; company_id: string }, action: string, resource: string): Promise<string[]> {
+export async function slackUserIdsWithPermission(db: Queryable, workspace: Workspace, action: string, resource: string): Promise<string[]> {
   const result = await db.query(
     `SELECT DISTINCT u.slack_user_id
      FROM users u
@@ -122,7 +139,7 @@ export async function slackUserIdsWithPermission(db: Queryable, workspace: { id:
      JOIN role_permissions rp ON rp.role_id = ra.role_id
      JOIN permissions p ON p.id = rp.permission_id
      WHERE u.company_id = $1 AND u.slack_user_id IS NOT NULL
-       AND $3 LIKE replace(p.action, '*', '%') AND $4 LIKE replace(p.resource, '*', '%')`,
+       AND p.action IN ('*', $3) AND p.resource IN ('*', $4)`,
     [workspace.company_id, workspace.id, action, resource],
   );
   return result.rows.map((row) => row.slack_user_id);

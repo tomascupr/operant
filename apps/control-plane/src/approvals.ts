@@ -1,23 +1,15 @@
 import { createHmac } from "node:crypto";
-import { audit, type Queryable } from "./audit.js";
+import type { z } from "zod";
+import { audit, type AuditActor, type Queryable, type Workspace } from "./audit.js";
 import { withTransaction, type Database } from "./db.js";
 import type { summarizeApprovalRequirement } from "./policy.js";
 import { redactRecordForPersistence } from "./redaction.js";
+import type { pluginApprovalRequestSchema } from "./schema.js";
 import { decryptSecret, encryptSecret } from "./secrets.js";
-
-type Workspace = { id: string; company_id: string };
-type AuditActor = { actorUserId?: string | null; actorSlackUserId?: string | null; actorTeamsAadUserId?: string | null };
 
 // The exact call to run after approval, and where to report back. Stored encrypted because
 // the arguments can hold anything; approvers see the redacted copy in `payload`.
-export type ApprovalRequest = {
-  principalId: string;
-  toolName: string;
-  app: string;
-  action: string;
-  args: Record<string, unknown>;
-  origin?: { channel: string; to: string; accountId?: string; threadId?: string; sessionKey?: string };
-};
+export type ApprovalRequest = z.infer<typeof pluginApprovalRequestSchema>;
 
 export type ApprovalActor = {
   userId: string | null;
@@ -101,8 +93,9 @@ export async function createApproval(pool: Database, input: {
 }
 
 async function expirePending(db: Queryable, workspaceId: string): Promise<void> {
+  // Only queued approvals expire. Saying so lets this frequent check use the open-approvals index.
   await db.query(
-    "UPDATE approvals SET status = 'expired' WHERE workspace_id = $1 AND status = 'pending' AND expires_at <= now()",
+    "UPDATE approvals SET status = 'expired' WHERE workspace_id = $1 AND execution_status = 'queued' AND status = 'pending' AND expires_at <= now()",
     [workspaceId],
   );
 }

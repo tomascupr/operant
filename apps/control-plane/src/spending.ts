@@ -1,18 +1,8 @@
-import { audit, type Queryable } from "./audit.js";
+import type { z } from "zod";
+import { audit, type Queryable, type Workspace } from "./audit.js";
 import { withTransaction, type Database } from "./db.js";
 import { slackUserIdsWithPermission } from "./rbac.js";
-
-type Workspace = { id: string; company_id: string };
-
-export type SpendingRecord = {
-  id: string;
-  principalId: string | null;
-  provider: string;
-  model: string;
-  inputTokens: number;
-  outputTokens: number;
-  costUsd: number | null;
-};
+import type { pluginSpendingRecordSchema } from "./schema.js";
 
 export type SpendingStatus = {
   limited: boolean;
@@ -23,7 +13,7 @@ export type SpendingStatus = {
 
 const WARN_PERCENT = 80;
 // Months are UTC, so the reset does not depend on the database's time zone.
-const MONTH_START = "date_trunc('month', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'";
+export const MONTH_START = "date_trunc('month', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'";
 
 async function loadLimits(db: Queryable, workspaceId: string): Promise<{ workspace: number | null; person: number | null }> {
   const result = await db.query(
@@ -34,7 +24,7 @@ async function loadLimits(db: Queryable, workspaceId: string): Promise<{ workspa
   return result.rows[0] ?? { workspace: null, person: null };
 }
 
-export async function recordSpending(db: Queryable, workspaceId: string, record: SpendingRecord): Promise<void> {
+export async function recordSpending(db: Queryable, workspaceId: string, record: z.infer<typeof pluginSpendingRecordSchema>): Promise<void> {
   await db.query(
     `INSERT INTO model_spending (id, workspace_id, principal_id, provider, model, input_tokens, output_tokens, cost_usd)
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8)

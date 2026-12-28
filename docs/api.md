@@ -161,6 +161,7 @@ and can be re-applied once paired.
 | GET    | `/api/workflows`           | session (`workflow:read`)  | List scheduled workflows for the workspace.                                                            |
 | POST   | `/api/workflows`           | session (`workflow:write`, owner/admin only) | Create a workflow. Body `{name, description?, scheduleKind:"cron"\|"every", scheduleExpression, timezone?, targetChannel, message, tools?, enabled?}` (`timezone` is cron-only). 201 with `{workflow, apply}`; 409 on duplicate name. `targetChannel` is a Slack channel or member ID, a Teams conversation ID, or `last`. |
 | POST   | `/api/workflows/<id>/apply`| session (`workflow:write`, owner/admin only) | Optionally set `{enabled}`, then (re)materialize into OpenClaw cron. Returns `{workflow, apply}`.       |
+| POST   | `/api/workflows/<id>/stop` | session (`workflow:write`, owner/admin only) | Stop a task someone scheduled from chat. Returns `{id, name}`; 404 if it is not an active chat task. |
 | POST   | `/api/workflows/sync`      | session (`workflow:read`)  | Reconcile materialized rows against `openclaw cron list`; a vanished job is flagged `drift`.            |
 | DELETE | `/api/workflows/<id>`      | session (`workflow:write`, owner/admin only) | Delete a workflow and best-effort remove its OpenClaw cron job.                                        |
 
@@ -172,8 +173,8 @@ emits an audit row (`workflow.created`, `workflow.applied`, `workflow.deleted`,
 `/api/jobs` mirror (cron-originated tasks carry `runtime: "cron"`).
 
 The list also holds tasks people scheduled from chat (`delivery` is set). Only
-their creator and `workflow:write` holders see them. `apply` with
-`{enabled: false}` stops one for good; enabling it again returns 409. Runs emit
+their creator and `workflow:write` holders see them. The dashboard can only stop
+them, for good; `apply` and `DELETE` return 404 for them. Runs emit
 `workflow.run_started` and `workflow.stopped`.
 
 ## Activity, audit, usage, approvals

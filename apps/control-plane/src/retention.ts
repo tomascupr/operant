@@ -1,4 +1,5 @@
 import type { Database } from "./db.js";
+import { MONTH_START } from "./spending.js";
 
 type Queryable = Pick<Database, "query">;
 
@@ -88,7 +89,7 @@ export function buildRetentionPurgeStatements(): RetentionPurgeStatement[] {
     {
       label: "modelSpending",
       sql: `DELETE FROM model_spending
-            WHERE workspace_id = $1 AND created_at < LEAST($2, date_trunc('month', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC')`,
+            WHERE workspace_id = $1 AND created_at < LEAST($2, ${MONTH_START})`,
     },
     {
       label: "usageEventsLinkedToExpiredSessions",

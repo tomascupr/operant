@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import { buildSecretRefId, generateOpenClawConfig } from "../src/openclaw-config.js";
 import type { OpenClawConfigInput } from "../src/schema.js";
@@ -178,7 +179,9 @@ test("generates Slack Socket Mode config with SecretRefs, policy, and safe gatew
   assert.equal(config.channels.slack.execApprovals.enabled, true);
   assert.deepEqual(config.channels.slack.execApprovals.approvers, ["U1", "U3"]);
   assert.equal(config.channels.slack.execApprovals.target, "both");
-  assert.deepEqual(config.tools.alsoAllow, ["browser", "operant_memory_search", "operant_memory_write", "operant_ping", "operant_schedule_cancel", "operant_schedule_create", "operant_schedule_list", "operant_skills_search", "pipedream_connect_app", "pipedream_list_actions", "pipedream_list_connections", "pipedream_run_action", "pipedream_search_apps"]);
+  // The plugin's own manifest, so a tool added there cannot be left out of the config.
+  const manifest = JSON.parse(readFileSync("../openclaw-plugin/openclaw.plugin.json", "utf8"));
+  assert.deepEqual(config.tools.alsoAllow, ["browser", ...manifest.contracts.tools].sort());
   assert.deepEqual(config.tools.deny, ["automations", "filesystem:write"]);
   assert.equal(JSON.stringify(config.tools).includes("gh"), false);
   assert.equal(JSON.stringify(config.tools).includes("exec:shell"), false);

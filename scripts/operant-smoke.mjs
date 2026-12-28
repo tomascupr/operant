@@ -526,21 +526,20 @@ async function runChatScheduleSmoke(baseUrl, internalToken, { adminToken, adminI
   // The dashboard shows chat tasks to admins, can stop them, and cannot bring them back.
   const row = (await request(baseUrl, "/api/workflows", { token: adminToken })).items.find((item) => item.id === theirs.id);
   if (!row?.enabled) fail("The dashboard did not show an active chat task");
-  await request(baseUrl, `/api/workflows/${theirs.id}/apply`, { method: "POST", token: adminToken, body: { enabled: false } });
-  await request(baseUrl, `/api/workflows/${theirs.id}/apply`, { method: "POST", token: adminToken, body: { enabled: true }, expectStatus: 409 });
+  await request(baseUrl, `/api/workflows/${theirs.id}/stop`, { method: "POST", token: adminToken, body: {} });
+  await request(baseUrl, `/api/workflows/${theirs.id}/apply`, { method: "POST", token: adminToken, body: { enabled: true }, expectStatus: 404 });
+  await request(baseUrl, `/api/workflows/${theirs.id}`, { method: "DELETE", token: adminToken, expectStatus: 404 });
   if ((await plugin("run", { jobId: theirsJob })).status !== "stop") fail("A task stopped in the dashboard still ran");
 
   // Access is checked when the task runs, not when it was made.
   const lost = await plugin("create", task(memberId), 201);
   await plugin("attach", { id: lost.id, jobId: `job-lost-${suffix}` });
-  if (runSql) {
-    const allow = (operation) => runSql(`UPDATE policy_rules SET conditions = jsonb_set(conditions, '{allowedDmUserIds}', ${operation}) WHERE name = 'slack-dm-allowlist'`);
-    await allow(`(conditions->'allowedDmUserIds') - '${memberId}'`);
-    const refused = await plugin("run", { jobId: `job-lost-${suffix}` });
-    await allow(`(conditions->'allowedDmUserIds') || '["${memberId}"]'`);
-    if (refused.status !== "stop" || !refused.notice?.includes("standup")) fail("A task ran for someone who lost access");
-    if ((await plugin("run", { jobId: `job-lost-${suffix}` })).status !== "stop") fail("A task came back after its creator lost access");
-  }
+  const allow = (operation) => runSql(`UPDATE policy_rules SET conditions = jsonb_set(conditions, '{allowedDmUserIds}', ${operation}) WHERE name = 'slack-dm-allowlist'`);
+  await allow(`(conditions->'allowedDmUserIds') - '${memberId}'`);
+  const refused = await plugin("run", { jobId: `job-lost-${suffix}` });
+  await allow(`(conditions->'allowedDmUserIds') || '["${memberId}"]'`);
+  if (refused.status !== "stop" || !refused.notice?.includes("standup")) fail("A task ran for someone who lost access");
+  if ((await plugin("run", { jobId: `job-lost-${suffix}` })).status !== "stop") fail("A task came back after its creator lost access");
 }
 
 async function runApprovalExecutionSmoke(baseUrl, internalToken, { adminToken, requesterId, approverId, suffix, runSql }) {

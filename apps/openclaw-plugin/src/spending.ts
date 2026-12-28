@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { ApprovalDependencies } from "./approvals.js";
+import { errorMessage, type ApprovalDependencies } from "./approvals.js";
 import type { SpendingRecord, SpendingStatus } from "./operant-client.js";
 
 interface RunUsage {
@@ -21,7 +21,7 @@ export function createSpendingGuard(deps: Pick<ApprovalDependencies, "operantCli
     if (!status.adminSlackUserIds.length) log(`no admin has a Slack account to warn: ${text}`);
     await Promise.all(status.adminSlackUserIds.map((id) =>
       send({ channel: "slack", to: `user:${id}` }, { text })
-        .catch((error) => log(`spending warning for ${id} was not delivered: ${String(error)}`))));
+        .catch((error) => log(`spending warning for ${id} was not delivered: ${errorMessage(error)}`))));
   }
 
   async function record(entry: SpendingRecord): Promise<void> {
@@ -32,7 +32,7 @@ export function createSpendingGuard(deps: Pick<ApprovalDependencies, "operantCli
       } catch (error) {
         const delay = retryDelaysMs[attempt];
         if (delay === undefined) {
-          log(`a run was not counted toward spending limits: ${String(error)}`);
+          log(`a run was not counted toward spending limits: ${errorMessage(error)}`);
           return;
         }
         await new Promise((resolve) => setTimeout(resolve, delay));
@@ -46,7 +46,7 @@ export function createSpendingGuard(deps: Pick<ApprovalDependencies, "operantCli
       try {
         status = await operantClient.checkSpending({ principalId });
       } catch (error) {
-        log(`spending limits could not be checked: ${String(error)}`);
+        log(`spending limits could not be checked: ${errorMessage(error)}`);
         // Without limits, an Operant outage should not stop chat.
         if (!limited) return undefined;
         return {

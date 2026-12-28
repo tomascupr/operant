@@ -222,6 +222,8 @@ const composeEvidenceInputs = [
   "apps/control-plane/src/openclaw-ops.ts",
   "apps/control-plane/src/approvals.ts",
   "apps/control-plane/src/audit.ts",
+  "apps/control-plane/src/schedules.ts",
+  "apps/control-plane/src/spending.ts",
   "apps/control-plane/src/server.ts",
   "apps/control-plane/src/openclaw-config.ts",
   "apps/control-plane/src/policy.ts",
@@ -1064,7 +1066,7 @@ async function seedCredentials(env) {
   if (!modelApiKey) {
     throw new Error(modelCredentialErrorForProvider(seedEnv, modelProvider) || `Missing model API key for provider ${modelProvider}; expected one of ${modelApiKeyEnvNamesForProvider(modelProvider).join("|")}`);
   }
-  const modelName = firstEnv(seedEnv, ["OPERANT_LIVE_MODEL_NAME", "MODEL_NAME"], modelProvider === "anthropic" ? "claude-sonnet-4.5" : "gpt-6.2-sol");
+  const modelName = expectedModelNameForEnv(seedEnv);
   const userIdentity = syntheticCredentialSeed
     ? { user_id: firstEnv(seedEnv, ["OPERANT_SYNTHETIC_SLACK_USER_ID"]) }
     : manualSlackPosts

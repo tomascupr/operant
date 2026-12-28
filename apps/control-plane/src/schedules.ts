@@ -1,12 +1,9 @@
 import type { z } from "zod";
-import { audit, type Queryable } from "./audit.js";
+import { audit, principalAuditIds, type AuditActor, type ChatPrincipal, type Queryable, type Workspace } from "./audit.js";
 import { evaluatePolicy } from "./policy.js";
-import { slackUserIdsWithPermission } from "./rbac.js";
 import { redactRecordForPersistence } from "./redaction.js";
-import type { ChannelPolicyRecord, ChatPlatform, pluginScheduleCreateSchema } from "./schema.js";
+import type { ChannelPolicyRecord, pluginScheduleCreateSchema } from "./schema.js";
 
-type Workspace = { id: string; company_id: string };
-type Principal = { platform: ChatPlatform; principalId: string };
 type AccessPolicy = { allowedDmUserIds: string[]; allowedTeamsDmUserIds: string[]; channelPolicies: ChannelPolicyRecord[] };
 
 export type ScheduledRunDecision =
@@ -15,14 +12,11 @@ export type ScheduledRunDecision =
   | { status: "run"; principalId: string; name: string }
   | { status: "stop"; notice: string | null; remove: boolean };
 
-const actor = (principal: Principal) =>
-  principal.platform === "slack" ? { actorSlackUserId: principal.principalId } : { actorTeamsAadUserId: principal.principalId };
-
-async function auditSchedule(db: Queryable, workspace: Workspace, principal: Principal, eventType: string, id: string, metadata: Record<string, unknown>, outcome = "success") {
+async function auditSchedule(db: Queryable, workspace: Workspace, actor: AuditActor, eventType: string, id: string, metadata: Record<string, unknown>, outcome = "success") {
   await audit(db, {
     companyId: workspace.company_id,
     workspaceId: workspace.id,
-    ...actor(principal),
+    ...actor,
     eventType,
     resourceType: "workflow",
     resourceId: id,
@@ -31,12 +25,9 @@ async function auditSchedule(db: Queryable, workspace: Workspace, principal: Pri
   });
 }
 
-export async function canManageSchedules(db: Queryable, workspace: Workspace, principalId: string | null | undefined): Promise<boolean> {
-  return Boolean(principalId) && (await slackUserIdsWithPermission(db, workspace, "workflow:write", "workflow")).includes(principalId!);
-}
-
-export async function createSchedule(db: Queryable, workspace: Workspace, principal: Principal, input: z.infer<typeof pluginScheduleCreateSchema>) {
+export async function createSchedule(db: Queryable, workspace: Workspace, principal: ChatPrincipal, input: z.infer<typeof pluginScheduleCreateSchema>) {
   const safe = redactRecordForPersistence({ name: input.name, message: input.message }) as { name: string; message: string };
+  const targetChannel = input.delivery.to.replace(/^(channel|user):/, "");
   // One-off times are stored as UTC ISO strings, so they compare as text.
   await db.query(
     `DELETE FROM scheduled_workflows WHERE workspace_id = $1 AND schedule_kind = 'at' AND schedule_expression < $2`,
@@ -47,14 +38,14 @@ export async function createSchedule(db: Queryable, workspace: Workspace, princi
        (workspace_id, owner_principal_id, owner_platform, name, schedule_kind, schedule_expression, timezone, target_channel, message, delivery)
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
      RETURNING id, name, message`,
-    [workspace.id, principal.principalId, principal.platform, safe.name, input.scheduleKind, input.scheduleExpression, input.timezone ?? null, input.delivery.to, safe.message, input.delivery],
+    [workspace.id, principal.principalId, principal.platform, safe.name, input.scheduleKind, input.scheduleExpression, input.timezone ?? null, targetChannel, safe.message, input.delivery],
   );
   const row = inserted.rows[0];
-  await auditSchedule(db, workspace, principal, "workflow.created", row.id, {
+  await auditSchedule(db, workspace, principalAuditIds(principal), "workflow.created", row.id, {
     name: row.name,
     scheduleKind: input.scheduleKind,
     scheduleExpression: input.scheduleExpression,
-    targetChannel: input.delivery.to,
+    targetChannel,
   });
   return row as { id: string; name: string; message: string };
 }
@@ -71,7 +62,7 @@ export async function attachScheduleJob(db: Queryable, workspace: Workspace, inp
   return Boolean(updated.rowCount);
 }
 
-export async function listSchedules(db: Queryable, workspace: Workspace, principal: Principal, everyone: boolean) {
+export async function listSchedules(db: Queryable, workspace: Workspace, principal: ChatPrincipal, everyone: boolean) {
   const rows = await db.query(
     `SELECT id, owner_principal_id, name, schedule_kind, schedule_expression, timezone, target_channel, message
      FROM scheduled_workflows
@@ -89,18 +80,18 @@ export async function listSchedules(db: Queryable, workspace: Workspace, princip
 }
 
 // Every scheduled run asks Operant first, so clearing `enabled` stops the task even when the
-// job is still in OpenClaw.
-export async function stopSchedule(db: Queryable, workspace: Workspace, principal: Principal, id: string, manager: boolean, source = "chat"): Promise<{ name: string; jobId: string | null } | null> {
+// job is still in OpenClaw. `ownerId` limits this to that person's own tasks; null allows any.
+export async function stopSchedule(db: Queryable, workspace: Workspace, id: string, by: { ownerId: string | null; actor: AuditActor; source: "chat" | "dashboard" }): Promise<{ name: string; jobId: string | null } | null> {
   const stopped = await db.query(
     `UPDATE scheduled_workflows
      SET enabled = false, materialization_status = 'disabled', updated_at = now()
-     WHERE id = $1 AND workspace_id = $2 AND delivery IS NOT NULL AND enabled AND ($3 OR owner_principal_id = $4)
+     WHERE id = $1 AND workspace_id = $2 AND delivery IS NOT NULL AND enabled AND ($3::text IS NULL OR owner_principal_id = $3)
      RETURNING name, openclaw_cron_id`,
-    [id, workspace.id, manager, principal.principalId],
+    [id, workspace.id, by.ownerId],
   );
   const row = stopped.rows[0];
   if (!row) return null;
-  await auditSchedule(db, workspace, principal, "workflow.stopped", id, { name: row.name, source });
+  await auditSchedule(db, workspace, by.actor, "workflow.stopped", id, { name: row.name, source: by.source });
   return { name: row.name, jobId: row.openclaw_cron_id };
 }
 
@@ -116,8 +107,8 @@ export async function startScheduledRun(db: Queryable, workspace: Workspace, job
   // Dashboard workflows keep their job so an admin can enable them again.
   if (!row.enabled) return { status: "stop", notice: null, remove: row.from_chat };
 
-  const principal: Principal = { platform: row.owner_platform, principalId: row.owner_principal_id };
-  const target = String(row.target_channel).replace(/^(channel|user):/, "");
+  const principal: ChatPrincipal = { platform: row.owner_platform, principalId: row.owner_principal_id };
+  const target: string = row.target_channel;
   const inChannel = principal.platform === "slack" && /^[CG]/.test(target);
   const access = evaluatePolicy({
     channelType: principal.platform,
@@ -135,7 +126,7 @@ export async function startScheduledRun(db: Queryable, workspace: Workspace, job
        WHERE id = $1`,
       [row.id, access.reasons.join(" ")],
     );
-    await auditSchedule(db, workspace, principal, "workflow.stopped", row.id, { name: row.name, reasons: access.reasons }, "deny");
+    await auditSchedule(db, workspace, principalAuditIds(principal), "workflow.stopped", row.id, { name: row.name, reasons: access.reasons }, "deny");
     return {
       status: "stop",
       notice: `I stopped the scheduled task "${row.name}" because the person who set it up can no longer use me here.`,
@@ -143,6 +134,6 @@ export async function startScheduledRun(db: Queryable, workspace: Workspace, job
       remove: false,
     };
   }
-  await auditSchedule(db, workspace, principal, "workflow.run_started", row.id, { name: row.name });
+  await auditSchedule(db, workspace, principalAuditIds(principal), "workflow.run_started", row.id, { name: row.name });
   return { status: "run", principalId: principal.principalId, name: row.name };
 }

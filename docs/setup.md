@@ -403,8 +403,9 @@ both, under **Data > Workspace Settings**. Leave a field empty for no limit.
   workspace limit only.
 - If Operant cannot be reached while a limit is set, new requests are refused.
 
-Costs come from OpenClaw's price list. A model without a price there, currently
-including `gpt-5`, does not count toward a limit. Operant warns admins when that
+Costs come from OpenClaw's price list. The default model, `gpt-6.2-sol`, is on
+it. A model without a price there, currently including `gpt-5`, does not count
+toward a limit. Operant warns admins when that
 happens and shows the uncounted tokens under **Usage**. Embeddings are not
 counted. Treat the numbers as estimates and keep a limit at your provider too.
 

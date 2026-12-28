@@ -186,7 +186,8 @@ test("credential bootstrap keeps DM allowlist separate from channel user allowli
     if (workspace) return workspace;
     if (/SELECT 1 FROM role_assignments/.test(sql)) return result();
     if (/SELECT approver_slack_user_ids/.test(sql)) return result();
-    if (/UPDATE companies/.test(sql) || /UPDATE workspaces/.test(sql) || /UPDATE workspace_settings/.test(sql)) return result();
+    if (/UPDATE companies/.test(sql) || /UPDATE workspaces/.test(sql)) return result();
+    if (/UPDATE workspace_settings/.test(sql)) return result([{ model_provider: "openai" }]);
     if (/SELECT 1 FROM integration_credentials/.test(sql)) return result([{ "?column?": 1 }]);
     if (/INSERT INTO integration_credentials/.test(sql)) return result();
     if (/INSERT INTO policy_rules/.test(sql) || /UPDATE policy_rules/.test(sql)) return result();
@@ -402,7 +403,8 @@ test("Teams-only bootstrap writes the msteams SecretRef, a Teams DM allowlist ru
     if (workspace) return workspace;
     if (/SELECT 1 FROM role_assignments/.test(sql)) return result();
     if (/SELECT approver_slack_user_ids/.test(sql)) return result();
-    if (/UPDATE companies/.test(sql) || /UPDATE workspaces/.test(sql) || /UPDATE workspace_settings/.test(sql)) return result();
+    if (/UPDATE companies/.test(sql) || /UPDATE workspaces/.test(sql)) return result();
+    if (/UPDATE workspace_settings/.test(sql)) return result([{ model_provider: "openai" }]);
     if (/SELECT 1 FROM integration_credentials/.test(sql)) return result([{ "?column?": 1 }]);
     if (/INSERT INTO integration_credentials/.test(sql)) {
       credentialInserts.push(params);
@@ -490,7 +492,8 @@ test("ambiguous owner identity merge (Slack and Teams ids point at two different
     if (workspace) return workspace;
     if (/SELECT 1 FROM role_assignments/.test(sql)) return result();
     if (/SELECT approver_slack_user_ids/.test(sql)) return result();
-    if (/UPDATE companies/.test(sql) || /UPDATE workspaces/.test(sql) || /UPDATE workspace_settings/.test(sql)) return result();
+    if (/UPDATE companies/.test(sql) || /UPDATE workspaces/.test(sql)) return result();
+    if (/UPDATE workspace_settings/.test(sql)) return result([{ model_provider: "openai" }]);
     if (/INSERT INTO integration_credentials/.test(sql)) return result();
     if (/INSERT INTO policy_rules/.test(sql) || /UPDATE policy_rules/.test(sql)) return result();
     if (/DELETE FROM channel_policies/.test(sql) || /INSERT INTO channel_policies/.test(sql)) return result();

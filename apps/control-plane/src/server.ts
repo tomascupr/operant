@@ -39,6 +39,7 @@ import {
   chatPrincipalIdSchema,
   credentialInputSchema,
   customRoleUpsertSchema,
+  defaultModelName,
   integrationCredentialInputSchema,
   memoryEntryWriteSchema,
   memorySearchSchema,
@@ -910,7 +911,7 @@ async function generateAndPersistOpenClawConfig(pool: Queryable, workspaceId: st
     workspaceId,
     gatewayUrl: workspace.rows[0]?.openclaw_gateway_url ?? process.env.OPENCLAW_GATEWAY_URL ?? "http://openclaw-gateway:18789",
     modelProvider: settings.rows[0]?.model_provider ?? "openai",
-    modelName: settings.rows[0]?.model_name ?? "gpt-5",
+    modelName: settings.rows[0]?.model_name ?? defaultModelName,
     sandboxMode: openClawSandboxModeFromEnv(),
     dmAllowFrom: policy.allowedDmUserIds,
     teamsDmAllowFrom: policy.allowedTeamsDmUserIds,
@@ -1157,7 +1158,7 @@ async function handleGetSettings(context: RouteContext): Promise<void> {
     msteamsWebhookPath: workspace.msteams_webhook_path,
     openclawGatewayUrl: workspace.openclaw_gateway_url,
     modelProvider: settings.rows[0]?.model_provider ?? "openai",
-    modelName: settings.rows[0]?.model_name ?? "gpt-5",
+    modelName: settings.rows[0]?.model_name ?? defaultModelName,
     retentionDays: settings.rows[0]?.retention_days ?? 90,
     monthlyLimitUsd: settings.rows[0]?.monthly_limit_usd ?? null,
     personMonthlyLimitUsd: settings.rows[0]?.person_monthly_limit_usd ?? null,
@@ -1172,7 +1173,7 @@ async function handleUpdateSettings(context: RouteContext): Promise<void> {
   const input = workspaceSettingsUpdateSchema.parse(await readJson(req));
   const currentSettings = await state.pool.query("SELECT model_provider, model_name, retention_days, monthly_limit_usd::float8, person_monthly_limit_usd::float8 FROM workspace_settings WHERE workspace_id = $1", [workspace.id]);
   const modelProvider = input.modelProvider ?? currentSettings.rows[0]?.model_provider ?? "openai";
-  const modelName = input.modelName ?? currentSettings.rows[0]?.model_name ?? "gpt-5";
+  const modelName = input.modelName ?? currentSettings.rows[0]?.model_name ?? defaultModelName;
   const retentionDays = input.retentionDays ?? currentSettings.rows[0]?.retention_days ?? 90;
   const monthlyLimitUsd = input.monthlyLimitUsd === undefined ? currentSettings.rows[0]?.monthly_limit_usd ?? null : input.monthlyLimitUsd;
   const personMonthlyLimitUsd = input.personMonthlyLimitUsd === undefined
@@ -1377,12 +1378,14 @@ async function handleCredentials(context: RouteContext): Promise<void> {
         workspace.id,
       ],
     );
-    await client.query(
+    const savedModel = await client.query(
       `UPDATE workspace_settings
-       SET model_provider = $1, model_name = $2, updated_at = now()
-       WHERE workspace_id = $3`,
-      [input.modelProvider, input.modelName, workspace.id],
+       SET model_provider = COALESCE($1, model_provider), model_name = COALESCE($2, model_name), updated_at = now()
+       WHERE workspace_id = $3
+       RETURNING model_provider`,
+      [input.modelProvider ?? null, input.modelName ?? null, workspace.id],
     );
+    const modelProvider = savedModel.rows[0].model_provider;
 
     if (input.slackBotToken) {
       await upsertCredential(client, state.masterKey, workspace.id, "slack", "Slack bot token", buildSecretRefId(workspace.id, "slack/botToken"), input.slackBotToken);
@@ -1399,8 +1402,8 @@ async function handleCredentials(context: RouteContext): Promise<void> {
         state.masterKey,
         workspace.id,
         "model",
-        `${input.modelProvider} API key`,
-        buildSecretRefId(workspace.id, `models/${input.modelProvider}/apiKey`),
+        `${modelProvider} API key`,
+        buildSecretRefId(workspace.id, `models/${modelProvider}/apiKey`),
         input.modelApiKey,
       );
     }
@@ -1554,7 +1557,7 @@ async function handleCredentials(context: RouteContext): Promise<void> {
       metadata: {
         slackConfigured: Boolean(input.slackBotToken && input.slackAppToken),
         teamsConfigured: Boolean(input.teamsAppPassword),
-        modelProvider: input.modelProvider,
+        modelProvider,
         allowedDmUsers: allowedDmUserIds.length,
         allowedTeamsDmUsers: allowedTeamsDmUserIds.length,
         allowedChannels: input.allowedChannelIds.length,

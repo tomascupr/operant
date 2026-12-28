@@ -1,6 +1,6 @@
 import type { Database } from "./db.js";
 import { defaultPermissions, defaultRolePermissions } from "./rbac.js";
-import type { RoleName, WorkspaceRecord } from "./schema.js";
+import { defaultModelName, type RoleName, type WorkspaceRecord } from "./schema.js";
 
 type Queryable = Pick<Database, "query">;
 
@@ -52,9 +52,9 @@ export async function ensureDefaultWorkspace(pool: Queryable, options: { seed?: 
 
   await pool.query(
     `INSERT INTO workspace_settings (workspace_id, model_provider, model_name)
-     VALUES ($1, 'openai', 'gpt-5')
+     VALUES ($1, 'openai', $2)
      ON CONFLICT (workspace_id) DO NOTHING`,
-    [workspaceId],
+    [workspaceId, defaultModelName],
   );
 
   await seedRolesAndPermissions(pool, companyId);

@@ -118,7 +118,7 @@ function renderLiveCompletionHandoff(audit, blocked, failed) {
   lines.push("OPENAI_API_KEY=<model-api-key>\n");
   lines.push("ANTHROPIC_API_KEY=<anthropic-model-api-key> # when MODEL_PROVIDER=anthropic\n");
   lines.push("OPERANT_LIVE_MODEL_PROVIDER=openai\n");
-  lines.push("OPERANT_LIVE_MODEL_NAME=gpt-5\n");
+  lines.push("OPERANT_LIVE_MODEL_NAME=gpt-6.2-sol\n");
   lines.push("OPERANT_LIVE_ALLOWED_DM_USER_IDS=U... # optional policy seed additions\n");
   lines.push("OPERANT_LIVE_ALLOWED_CHANNEL_IDS=C... # optional policy seed additions\n");
   lines.push("OPERANT_LIVE_APPROVER_SLACK_USER_IDS=U... # optional policy seed additions\n");

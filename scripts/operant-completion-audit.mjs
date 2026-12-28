@@ -1311,7 +1311,7 @@ async function main() {
   ]);
   await patternCheck("security", "credential setup transactional write boundary", "apps/control-plane/src/server.ts", [
     ["credential transaction begin", /handleCredentials[\s\S]*await client\.query\("BEGIN"\)/],
-    ["encrypted credentials in transaction", /upsertCredential\(client[\s\S]*slack\/botToken[\s\S]*upsertCredential\(client[\s\S]*slack\/appToken[\s\S]*upsertCredential\(\s*client[\s\S]*models\/\$\{input\.modelProvider\}\/apiKey/],
+    ["encrypted credentials in transaction", /upsertCredential\(client[\s\S]*slack\/botToken[\s\S]*upsertCredential\(client[\s\S]*slack\/appToken[\s\S]*upsertCredential\(\s*client[\s\S]*models\/\$\{modelProvider\}\/apiKey/],
     ["model provider parsed from constrained schema", /const input = credentialInputSchema\.parse\(rawBody\)/],
     ["credential setup retains admin Slack policy user", /const allowedDmUserIds = Array\.from\(new Set\(\[[\s\S]*input\.adminSlackUserId[\s\S]*input\.allowedDmUserIds[\s\S]*channel_id[\s\S]*allowedDmUserIds/],
     ["credential setup replaces seeded channel allowlists", /DELETE FROM channel_policies WHERE workspace_id = \$1 AND name = 'Credential setup allowlist'[\s\S]*Credential setup allowlist[\s\S]*COALESCE\(channel_policies\.name, EXCLUDED\.name\)/],
@@ -1705,7 +1705,7 @@ async function main() {
     ["model key", /OPENAI_API_KEY=<model-api-key>/],
     ["Anthropic model key alias", /ANTHROPIC_API_KEY=<anthropic-model-api-key>/],
     ["live model provider", /OPERANT_LIVE_MODEL_PROVIDER=openai/],
-    ["live model name", /OPERANT_LIVE_MODEL_NAME=gpt-5/],
+    ["live model name", /OPERANT_LIVE_MODEL_NAME=gpt-6\.2-sol/],
     ["approval prompt", /OPERANT_LIVE_APPROVAL_PROMPT=/],
     ["integration credential seed", /OPERANT_LIVE_INTEGRATION_CREDENTIALS=github\/api-token=GITHUB_TOKEN/],
     ["integration credential format", /Format: kind\/key=ENV_VAR,kind\/key=ENV_VAR/],

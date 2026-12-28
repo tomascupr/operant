@@ -114,6 +114,8 @@ export const metadataRecordSchema = z.record(z.string().min(1).max(120), z.unkno
 export const usageTokenCountSchema = z.number().int().nonnegative().max(2_147_483_647);
 export const usageCostUsdSchema = z.number().nonnegative().max(999_999.999999);
 
+export const defaultModelName = "gpt-6.2-sol";
+
 export const credentialInputSchema = z.object({
   companyName: displayNameSchema.optional(),
   workspaceName: displayNameSchema.optional(),
@@ -125,8 +127,8 @@ export const credentialInputSchema = z.object({
   teamsTenantId: teamsTenantIdSchema.optional(),
   msteamsWebhookPort: z.number().int().min(1).max(65535).optional(),
   msteamsWebhookPath: z.string().min(1).max(120).regex(/^\/[A-Za-z0-9/_:.-]*$/, "Use an absolute webhook path").optional(),
-  modelProvider: secretRefPartSchema.default("openai"),
-  modelName: modelNameSchema.default("gpt-5"),
+  modelProvider: secretRefPartSchema.optional(),
+  modelName: modelNameSchema.optional(),
   modelApiKey: credentialSecretValueSchema.optional(),
   adminSlackUserId: slackIdSchema.optional(),
   adminTeamsAadUserId: teamsAadUserIdSchema.optional(),

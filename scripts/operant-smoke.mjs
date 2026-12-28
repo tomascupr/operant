@@ -714,6 +714,9 @@ async function runSmoke(baseUrl, internalToken, options = {}) {
     body: {
       ...credentialPayload,
       adminLoginToken: undefined,
+      modelProvider: undefined,
+      modelName: undefined,
+      modelApiKey: undefined,
       allowedChannelIds: [rotatedChannelId],
     },
   });
@@ -721,6 +724,9 @@ async function runSmoke(baseUrl, internalToken, options = {}) {
     fail("Credential channel rotation did not regenerate OpenClaw config");
   }
   const rotatedConfig = await request(baseUrl, "/api/openclaw/config", { token: ownerToken });
+  if (rotatedConfig.config.agents.defaults.model.primary !== "openai/gpt-5") {
+    fail("Credential update without model fields did not keep the saved model");
+  }
   if (rotatedConfig.config.channels.slack.channels?.[channelId]) {
     fail("Credential setup left a stale credential-seeded channel allowlist after channel rotation");
   }

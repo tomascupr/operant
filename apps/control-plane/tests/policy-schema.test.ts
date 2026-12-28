@@ -86,12 +86,11 @@ test("credential schema requires at least one chat transport", () => {
     () => credentialInputSchema.parse({}),
     /Configure Slack tokens, Teams credentials, or both/,
   );
-  // A Slack-transport body parses and keeps the model defaults; optional model
-  // API key stays undefined so an update can preserve an existing secret.
+  // Omitted model fields stay undefined so an update preserves the saved model and key.
   const parsed = credentialInputSchema.parse({ slackBotToken: "xoxb-test", slackAppToken: "xapp-test" });
   assert.equal(parsed.modelApiKey, undefined);
-  assert.equal(parsed.modelProvider, "openai");
-  assert.equal(parsed.modelName, "gpt-5");
+  assert.equal(parsed.modelProvider, undefined);
+  assert.equal(parsed.modelName, undefined);
 });
 
 test("credential schema accepts Teams credentials without plaintext config leakage", () => {
@@ -304,6 +303,7 @@ test("credential and settings schemas constrain model SecretRef parts", () => {
   assert.equal(credentialInputSchema.parse({
     slackBotToken: "xoxb-test",
     slackAppToken: "xapp-test",
+    modelProvider: "openai",
     modelApiKey: "sk-testkey",
   }).modelProvider, "openai");
   assert.throws(

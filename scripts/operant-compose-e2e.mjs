@@ -1064,7 +1064,7 @@ async function seedCredentials(env) {
   if (!modelApiKey) {
     throw new Error(modelCredentialErrorForProvider(seedEnv, modelProvider) || `Missing model API key for provider ${modelProvider}; expected one of ${modelApiKeyEnvNamesForProvider(modelProvider).join("|")}`);
   }
-  const modelName = firstEnv(seedEnv, ["OPERANT_LIVE_MODEL_NAME", "MODEL_NAME"], modelProvider === "anthropic" ? "claude-sonnet-4.5" : "gpt-5");
+  const modelName = firstEnv(seedEnv, ["OPERANT_LIVE_MODEL_NAME", "MODEL_NAME"], modelProvider === "anthropic" ? "claude-sonnet-4.5" : "gpt-6.2-sol");
   const userIdentity = syntheticCredentialSeed
     ? { user_id: firstEnv(seedEnv, ["OPERANT_SYNTHETIC_SLACK_USER_ID"]) }
     : manualSlackPosts
@@ -1430,7 +1430,7 @@ async function runOpenClawGatewayJsonCheck(env, label, args, validate, options =
 
 function expectedModelNameForEnv(env) {
   const provider = modelProviderForEnv(env);
-  return firstEnv(env, ["OPERANT_LIVE_MODEL_NAME", "MODEL_NAME"], provider === "anthropic" ? "claude-sonnet-4.5" : "gpt-5");
+  return firstEnv(env, ["OPERANT_LIVE_MODEL_NAME", "MODEL_NAME"], provider === "anthropic" ? "claude-sonnet-4.5" : "gpt-6.2-sol");
 }
 
 function openClawStatusDetail(json, expectedEnv = {}) {

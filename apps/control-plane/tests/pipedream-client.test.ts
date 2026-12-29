@@ -56,8 +56,10 @@ function client(fetchImpl: typeof fetch) {
 test("lists apps and normalizes Pipedream app fields", async () => {
   const { fetchImpl, calls } = stubFetch((url) => {
     if (url.pathname === "/v1/oauth/token") return jsonResponse({ access_token: "pd-token", expires_in: 3600 });
-    assert.equal(url.pathname, "/v1/apps");
+    assert.equal(url.pathname, "/v1/connect/apps");
     assert.equal(url.searchParams.get("q"), "gmail");
+    assert.equal(url.searchParams.get("sort_key"), "featured_weight");
+    assert.equal(url.searchParams.get("sort_direction"), "desc");
     return jsonResponse({
       data: [{ id: "app_1", name: "Gmail", name_slug: "gmail", description: "Email" }],
       page_info: { end_cursor: "next" },

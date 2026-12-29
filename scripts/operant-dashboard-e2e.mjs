@@ -242,7 +242,7 @@ process.exit(2);
       send(200, { access_token: "pd-dashboard-token", expires_in: 3600 });
       return;
     }
-    if (url.pathname === "/v1/apps") {
+    if (url.pathname === "/v1/connect/apps") {
       const q = (url.searchParams.get("q") || "").toLowerCase();
       const apps = [
         { id: "app_gmail", name: "Gmail", name_slug: "gmail", description: "Read and send email" },

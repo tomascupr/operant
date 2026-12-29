@@ -269,7 +269,10 @@ export function createPipedreamConnectClient(options: PipedreamConnectClientOpti
 
   return {
     async listApps(input = {}) {
-      const url = new URL(`${apiBaseUrl}/apps`);
+      const url = new URL(`${apiBaseUrl}/connect/apps`);
+      // The default order is alphabetical, which puts Albus ahead of Slack in a search for "slack".
+      url.searchParams.set("sort_key", "featured_weight");
+      url.searchParams.set("sort_direction", "desc");
       if (input.q) url.searchParams.set("q", input.q);
       if (input.limit) url.searchParams.set("limit", String(input.limit));
       if (input.after) url.searchParams.set("after", input.after);

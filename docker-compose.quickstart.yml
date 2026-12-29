@@ -43,6 +43,11 @@ services:
       OPENCLAW_OBSERVATION_STATE_DIR: /home/node/.openclaw-gateway-state
       OPENCLAW_SECRET_RESOLVER_COMMAND: /operant/openclaw/operant-secret-resolver
       OPENCLAW_SECRET_RESOLVER_SCRIPT: /operant/openclaw/operant-secret-resolver.mjs
+      OPERANT_MCP_SOURCE_PIPEDREAM_URL: ${OPERANT_MCP_SOURCE_PIPEDREAM_URL:-}
+      PIPEDREAM_PROJECT_CLIENT_ID: ${PIPEDREAM_PROJECT_CLIENT_ID:-}
+      PIPEDREAM_PROJECT_CLIENT_SECRET: ${PIPEDREAM_PROJECT_CLIENT_SECRET:-}
+      PIPEDREAM_PROJECT_ID: ${PIPEDREAM_PROJECT_ID:-}
+      PIPEDREAM_ENVIRONMENT: ${PIPEDREAM_ENVIRONMENT:-development}
     depends_on:
       postgres:
         condition: service_healthy
@@ -63,10 +68,16 @@ services:
     pull_policy: missing
     environment:
       OPENCLAW_CONFIG_PATH: /operant/openclaw/openclaw.json
+      OPENCLAW_CONFIG_READONLY: "1"
       OPENCLAW_STATE_DIR: /home/node/.openclaw
       OPENCLAW_GATEWAY_TOKEN: ${OPENCLAW_GATEWAY_TOKEN:?set OPENCLAW_GATEWAY_TOKEN in .env}
       OPERANT_CONTROL_PLANE_URL: http://policy-audit:8080
       OPERANT_INTERNAL_TOKEN: ${OPERANT_INTERNAL_TOKEN:?set OPERANT_INTERNAL_TOKEN in .env}
+      OPERANT_MCP_SOURCE_PIPEDREAM_URL: ${OPERANT_MCP_SOURCE_PIPEDREAM_URL:-}
+      PIPEDREAM_PROJECT_CLIENT_ID: ${PIPEDREAM_PROJECT_CLIENT_ID:-}
+      PIPEDREAM_PROJECT_CLIENT_SECRET: ${PIPEDREAM_PROJECT_CLIENT_SECRET:-}
+      PIPEDREAM_PROJECT_ID: ${PIPEDREAM_PROJECT_ID:-}
+      PIPEDREAM_ENVIRONMENT: ${PIPEDREAM_ENVIRONMENT:-development}
     depends_on:
       policy-audit:
         condition: service_healthy

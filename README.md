@@ -69,7 +69,7 @@ Official images are published to GHCR on every release:
 | Image | Architectures |
 | --- | --- |
 | `ghcr.io/tomascupr/operant/control-plane` | `linux/amd64`, `linux/arm64` |
-| `ghcr.io/tomascupr/operant/openclaw-gateway` | `linux/amd64` |
+| `ghcr.io/tomascupr/operant/openclaw-gateway` | `linux/amd64`, `linux/arm64` |
 
 Tags track the release: `latest`, `0.7.0`, `0.7`. The control plane runs
 standalone against any Postgres — it migrates on boot:

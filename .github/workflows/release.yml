@@ -5,9 +5,9 @@ name: release
 # (see CONTRIBUTING.md). Also runnable manually for a dry build of any ref.
 #
 # arm64 is built on a native arm64 runner (not QEMU) — emulated builds SIGILL
-# while compiling OpenClaw's native deps. control-plane ships multi-arch via a
-# per-arch digest build + manifest merge; the gateway is amd64-only (its base
-# image only publishes amd64).
+# while compiling OpenClaw's native deps. Both images ship multi-arch via a
+# per-arch digest build + manifest merge, and no tag is published until every
+# build has passed.
 on:
   push:
     tags: ["v*"]
@@ -22,43 +22,7 @@ env:
   OPENCLAW_VERSION: "2026.12.22"
 
 jobs:
-  gateway:
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      packages: write
-    steps:
-      - uses: actions/checkout@v5
-      - uses: docker/setup-buildx-action@v3
-      - uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-      - id: meta
-        uses: docker/metadata-action@v5
-        with:
-          images: ghcr.io/${{ github.repository_owner }}/operant/openclaw-gateway
-          tags: |
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
-            type=raw,value=latest,enable=${{ github.ref_type == 'tag' }}
-            type=sha,enable=${{ github.ref_type != 'tag' }}
-      - uses: docker/build-push-action@v6
-        with:
-          context: .
-          file: deploy/openclaw/Dockerfile.gateway
-          platforms: linux/amd64
-          build-args: |
-            OPENCLAW_VERSION=${{ env.OPENCLAW_VERSION }}
-          push: true
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          provenance: false
-          cache-from: type=gha,scope=gateway
-          cache-to: type=gha,mode=max,scope=gateway
-
-  control-plane-build:
+  build:
     runs-on: ${{ matrix.runner }}
     permissions:
       contents: read
@@ -66,7 +30,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        image: [control-plane, openclaw-gateway]
+        platform: [linux/amd64, linux/arm64]
         include:
+          - image: control-plane
+            dockerfile: apps/control-plane/Dockerfile
+          - image: openclaw-gateway
+            dockerfile: deploy/openclaw/Dockerfile.gateway
           - platform: linux/amd64
             runner: ubuntu-latest
           - platform: linux/arm64
@@ -83,14 +53,14 @@ jobs:
         uses: docker/build-push-action@v6
         with:
           context: .
-          file: apps/control-plane/Dockerfile
+          file: ${{ matrix.dockerfile }}
           platforms: ${{ matrix.platform }}
           build-args: |
             OPENCLAW_VERSION=${{ env.OPENCLAW_VERSION }}
-          outputs: type=image,name=ghcr.io/${{ github.repository_owner }}/operant/control-plane,push-by-digest=true,name-canonical=true,push=true
+          outputs: type=image,name=ghcr.io/${{ github.repository_owner }}/operant/${{ matrix.image }},push-by-digest=true,name-canonical=true,push=true
           provenance: false
-          cache-from: type=gha,scope=control-plane-${{ matrix.platform }}
-          cache-to: type=gha,mode=max,scope=control-plane-${{ matrix.platform }}
+          cache-from: type=gha,scope=${{ matrix.image }}-${{ matrix.platform }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.image }}-${{ matrix.platform }}
       - name: Export digest
         run: |
           mkdir -p /tmp/digests
@@ -98,22 +68,26 @@ jobs:
           touch "/tmp/digests/${digest#sha256:}"
       - uses: actions/upload-artifact@v4
         with:
-          name: cp-digest-${{ strategy.job-index }}
+          name: digest-${{ matrix.image }}-${{ strategy.job-index }}
           path: /tmp/digests/*
           if-no-files-found: error
           retention-days: 1
 
-  control-plane-merge:
-    needs: control-plane-build
+  merge:
+    needs: build
     runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [control-plane, openclaw-gateway]
     steps:
       - uses: actions/download-artifact@v4
         with:
           path: /tmp/digests
-          pattern: cp-digest-*
+          pattern: digest-${{ matrix.image }}-*
           merge-multiple: true
       - uses: docker/setup-buildx-action@v3
       - uses: docker/login-action@v3
@@ -124,7 +98,7 @@ jobs:
       - id: meta
         uses: docker/metadata-action@v5
         with:
-          images: ghcr.io/${{ github.repository_owner }}/operant/control-plane
+          images: ghcr.io/${{ github.repository_owner }}/operant/${{ matrix.image }}
           tags: |
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
@@ -136,8 +110,8 @@ jobs:
           # shellcheck disable=SC2046  # word-splitting of the tag/digest lists is intended
           docker buildx imagetools create \
             $(jq -cr '.tags | map("-t " + .) | join(" ")' <<< "$DOCKER_METADATA_OUTPUT_JSON") \
-            $(printf 'ghcr.io/${{ github.repository_owner }}/operant/control-plane@sha256:%s ' *)
+            $(printf 'ghcr.io/${{ github.repository_owner }}/operant/${{ matrix.image }}@sha256:%s ' *)
       - name: Inspect
         run: |
           docker buildx imagetools inspect \
-            ghcr.io/${{ github.repository_owner }}/operant/control-plane:${{ steps.meta.outputs.version }}
+            ghcr.io/${{ github.repository_owner }}/operant/${{ matrix.image }}:${{ steps.meta.outputs.version }}

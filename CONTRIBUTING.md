@@ -106,7 +106,7 @@ gh release create vX.Y.Z --notes-from-tag
 ```
 
 Pushing the tag triggers `.github/workflows/release.yml`, which builds and
-publishes the `control-plane` (multi-arch) and `openclaw-gateway` images to
+publishes the multi-arch `control-plane` and `openclaw-gateway` images to
 `ghcr.io/tomascupr/operant/*`. The first publish of each package is private —
 set it to Public once in the GitHub package settings so `docker pull` and the
 one-command installer work for everyone.

@@ -39,7 +39,8 @@ ensure_plugin() {
     # config is mounted read-only, so install against a throwaway copy. These packages
     # are pinned in the Operant image, so their source and capabilities are accepted here.
     config_copy=$(mktemp -d)
-    cp "$OPENCLAW_CONFIG_PATH" "$config_copy/openclaw.json"
+    # A new install has no config until someone saves credentials.
+    cp "$OPENCLAW_CONFIG_PATH" "$config_copy/openclaw.json" 2>/dev/null || echo '{}' >"$config_copy/openclaw.json"
     OPENCLAW_CONFIG_PATH="$config_copy/openclaw.json" OPENCLAW_CONFIG_READONLY=0 \
       openclaw plugins install --force --accept-capabilities "$tarball" >"$log_file" 2>&1 || true
     rm -rf "$config_copy"

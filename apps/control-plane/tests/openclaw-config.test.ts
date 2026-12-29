@@ -201,6 +201,18 @@ test("deny beats allow: a tool both allowed and denied unscoped lands only in de
   assert.equal(config.tools.alsoAllow.includes("filesystem:write"), false);
 });
 
+test("commands ask for approval unless exec is allowed for everyone with no stricter rule", () => {
+  const mode = (toolPolicies: OpenClawConfigInput["toolPolicies"]) =>
+    (generateOpenClawConfig(baseInput({ toolPolicies })) as any).tools.exec.mode;
+  const allow = { tool: "exec", action: "*", effect: "allow" } as const;
+
+  assert.equal(mode([]), "ask");
+  assert.equal(mode([{ tool: "exec", action: "*", effect: "approval_required" }]), "ask");
+  assert.equal(mode([{ ...allow, slackUserIds: ["U1"] }]), "ask");
+  assert.equal(mode([allow, { tool: "exec", action: "*", effect: "approval_required", slackUserIds: ["U2"] }]), "ask");
+  assert.equal(mode([allow]), "full");
+});
+
 test("opts into Docker sandboxing only for the dedicated sandbox overlay", () => {
   const config = generateOpenClawConfig(baseInput({ sandboxMode: "docker" })) as any;
 

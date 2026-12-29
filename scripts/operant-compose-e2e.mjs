@@ -1163,6 +1163,7 @@ async function verifySeededConfig(env, expected) {
       throw new Error(`Generated OpenClaw config channel ${channelId} unexpectedly scoped channel users: ${channel.users.join(", ")}`);
     }
   }
+  if (generated.config?.tools?.exec?.mode !== "ask") throw new Error("Generated OpenClaw config lets commands run without approval");
   if (!slack.execApprovals?.enabled) throw new Error("Generated OpenClaw config did not enable exec approval policy");
   assertIncludesAll("Generated OpenClaw config exec approval approvers", slack.execApprovals.approvers, expected.approvalSlackUserIds);
   await verifyCredentialSecretRefsResolve(env, [

@@ -148,6 +148,15 @@ function compileToolExposure(toolPolicies: OpenClawConfigInput["toolPolicies"]) 
   };
 }
 
+// OpenClaw runs commands without asking unless told otherwise, and has one setting for
+// everyone. So only a plain "allow exec" rule turns asking off, and any stricter exec
+// rule, even one for a single person, keeps it on.
+function compileExecMode(toolPolicies: OpenClawConfigInput["toolPolicies"]): "ask" | "full" {
+  const policies = toolPolicies.filter((policy) => policy.tool === "exec");
+  const allowed = policies.some((policy) => policy.action === "*" && !isScopedToolPolicy(policy));
+  return allowed && policies.every((policy) => policy.effect === "allow") ? "full" : "ask";
+}
+
 function slackConfigured(input: OpenClawConfigInput): boolean {
   return Boolean(input.slackBotTokenConfigured && input.slackAppTokenConfigured);
 }
@@ -352,6 +361,7 @@ export function generateOpenClawConfig(input: OpenClawConfigInput): Record<strin
     tools: {
       alsoAllow: toolExposure.alsoAllow,
       deny: toolExposure.deny,
+      exec: { mode: compileExecMode(input.toolPolicies) },
       elevated: {
         enabled: false,
         allowFrom: {

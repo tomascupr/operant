@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildApprovalCard, createApprovalRunner, handleApprovalClick, renderChatPayload, sendApprovalCards, type ApprovalDependencies } from "../src/approvals.js";
+import { buildApprovalCard, createApprovalRunner, describeAction, describeArguments, handleApprovalClick, renderChatPayload, sendApprovalCards, type ApprovalDependencies } from "../src/approvals.js";
 import type { ApprovalDecisionResult, ClaimedApproval, OperantClient } from "../src/operant-client.js";
 import { PipedreamClientError, type PipedreamToolCallResult } from "../src/pipedream/client.js";
 
@@ -46,7 +46,7 @@ test("an approved action runs once as the requester and reports to chat", async 
   assert.deepEqual(seen.calls, [["U0ALICE", "gmail-send-email", request.args, "gmail"]]);
   assert.deepEqual(seen.completed, ["succeeded"]);
   assert.equal(seen.sent.length, 1);
-  assert.match(seen.sent[0]!, /^<@U0ALICE> gmail-send-email was approved and has run\.\|sent <ok>$/);
+  assert.match(seen.sent[0]!, /^<@U0ALICE> Done: Send email in Gmail\.\|sent <ok>$/);
   assert.doesNotMatch(seen.agent[0]!, /sent/);
 });
 
@@ -56,6 +56,12 @@ test("denied and expired approvals are reported without running", async () => {
     assert.equal(seen.calls.length, 0, outcome);
     assert.equal(seen.sent.length, 1, outcome);
   }
+});
+
+test("the chat gets Pipedream's summary instead of the raw result", async () => {
+  const text = JSON.stringify({ exports: { $summary: "Created event" }, ret: { creator: "alice@example.com" } });
+  const seen = await runClaim("run", async () => ({ content: [{ type: "text", text }] }));
+  assert.match(seen.sent[0]!, /\|Created event$/);
 });
 
 test("only a clear rejection counts as failed; a timeout is unconfirmed", async () => {
@@ -84,13 +90,22 @@ test("untrusted arguments stay literal and cannot add controls to the approval c
   );
 });
 
+test("messages name actions and arguments in plain words without hiding or faking any", () => {
+  assert.equal(describeAction("google_calendar", "update-event"), "Update event in Google Calendar");
+  assert.equal(describeAction("slack_v2", "send_message"), "Send message in Slack");
+  assert.equal(
+    describeArguments({ eventStartDate: "2027-01-03", attendees: [], createMeetRoom: false, body: "Hi\nTo: someone else", extra: { a: 1 } }),
+    'Event start date: 2027-01-03\nAttendees: (empty)\nCreate meet room: no\nBody: Hi\n    To: someone else\nExtra: {\n      "a": 1\n    }',
+  );
+});
+
 test("a confirmation asks the requester where they asked and offers to always allow", async () => {
   const ticket = {
     status: "pending" as const, approvalId: "a1", duplicate: false, expiresAt: "t", minApprovals: 1, cardSlackUserIds: [],
     approverSlackUserIds: ["U0ALICE"], approverTeamsUserIds: [], preview: {},
   };
   const card = buildApprovalCard(ticket, { ...request, confirm: true });
-  assert.match(card.text, /^<@U0ALICE>, should I run gmail-send-email\?/);
+  assert.match(card.text, /^<@U0ALICE>, should I go ahead\?\nSend email in Gmail, using your account/);
   assert.doesNotMatch(card.text, /[*_~`]/);
   const actions = renderChatPayload("slack", card).channelData!.slack.blocks[2] as { elements: Array<{ action_id: string; text: { text: string } }> };
   assert.deepEqual(actions.elements.map((button) => `${button.action_id} ${button.text.text}`), [
@@ -129,9 +144,9 @@ test("a click decides as the Slack user who clicked and starts the run", async (
   assert.deepEqual(seen.decided, [{ approvalId: "a1", status: "approved", slackUserId: "U_bob" }]);
   assert.equal(seen.ran, 1);
   assert.match(seen.edits[0]!, /Approved by <@U_bob>/);
-  const always = await click({ ok: true, status: "approved", action: "x" }, "always");
+  const always = await click({ ok: true, status: "approved", action: "pipedream:gmail:send-email" }, "always");
   assert.deepEqual(always.decided, [{ approvalId: "a1", status: "approved", always: true, slackUserId: "U_bob" }]);
-  assert.match(always.edits[0]!, /won't ask you about this action again/);
+  assert.match(always.edits[0]!, /Send email in Gmail\nI won't ask you before doing this again/);
 });
 
 test("a click that settles nothing keeps the buttons or shows progress", async () => {

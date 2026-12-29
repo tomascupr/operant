@@ -238,7 +238,7 @@ tool.
 
 Actions that only read run straight away. Pipedream marks which ones do. Before
 any other action, Operant asks the Slack user in the same conversation, showing
-the exact arguments to everyone there. Only that user can answer:
+the details to everyone there. Only that user can answer:
 
 - **Approve once** runs this one action.
 - **Always allow** also stops Operant asking that user about that action, whatever

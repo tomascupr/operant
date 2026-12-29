@@ -65,17 +65,39 @@ function truncate(text: string, max: number, note: string): string {
   return text.length <= max ? text : `${text.slice(0, max)}\n${note}`;
 }
 
-type CardRequest = Pick<ApprovalRequest, "principalId" | "toolName" | "confirm" | "origin">;
+type CardRequest = Pick<ApprovalRequest, "principalId" | "app" | "action" | "confirm" | "origin">;
+
+// "google_calendar", "update-event" -> "Update event in Google Calendar"
+export function describeAction(app: string, action: string): string {
+  const capitalize = (word: string) => word.charAt(0).toUpperCase() + word.slice(1);
+  const appName = app.replace(/_v\d+$/, "").split("_").map(capitalize).join(" ");
+  return action === "*" ? `Use ${appName}` : `${capitalize(action.replace(/[-_]/g, " "))} in ${appName}`;
+}
+
+// One "Name: value" line per argument. Nothing is left out, and further lines of a value are
+// indented so that it cannot pass for another argument.
+export function describeArguments(args: unknown): string {
+  const lines = Object.entries((args ?? {}) as Record<string, unknown>).map(([key, value]) => {
+    const name = key.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/[-_]/g, " ").toLowerCase();
+    const empty = value === "" || value === null || (Array.isArray(value) && value.length === 0);
+    const shown = empty ? "(empty)"
+      : typeof value === "boolean" ? (value ? "yes" : "no")
+        : typeof value === "string" ? value : JSON.stringify(value, null, 2);
+    return `${name.charAt(0).toUpperCase()}${name.slice(1)}: ${shown.replace(/\r\n?|[\n\u2028\u2029]/g, "\n    ")}`;
+  });
+  return lines.join("\n") || "(no details)";
+}
 
 export function buildApprovalCard(ticket: ApprovalTicket, request: CardRequest): ChatMessage {
-  const preview = truncate(JSON.stringify(ticket.preview, null, 2), MAX_PREVIEW_CHARS, "[cut short: open the Operant dashboard to see all of it]");
+  const preview = truncate(describeArguments(ticket.preview), MAX_PREVIEW_CHARS, "[cut short: open the Operant dashboard to see all of it]");
   const needed = ticket.minApprovals > 1 ? ` Needs ${ticket.minApprovals} approvals.` : "";
   const requester = mention(request.principalId);
+  const what = describeAction(request.app, request.action);
   return {
     // No bold: OpenClaw reads this text as Markdown, and if that changes it, repeats it below the card.
     text: request.confirm
-      ? `${requester}, should I run ${request.toolName}?\nIt will use your connected account. Only you can answer.`
-      : `Approval needed: ${request.toolName}\nAsked by ${requester}, and will run with their connected account.${needed}`,
+      ? `${requester}, should I go ahead?\n${what}, using your account. Only you can answer.`
+      : `Approval needed: ${what}\nAsked by ${requester}, using their account.${needed}`,
     literal: preview,
     approvalId: ticket.approvalId,
     confirm: request.confirm,
@@ -139,18 +161,20 @@ export async function handleApprovalClick(
   }
   if (result.status === "approved") onApproved();
   const progress = result.approvalDecision;
+  const [, app = "", action = "*"] = (result.action ?? "").split(":");
+  const what = describeAction(app, action);
   const text = result.status === "pending" && progress
-    ? `Your approval of ${result.action} is recorded (${progress.approvalsReceived} of ${progress.minApprovals}).`
-    : `${result.status === "approved" ? "Approved" : "Denied"} by <@${ctx.senderId}>: ${result.action}${always ? "\nI won't ask you about this action again. Undo that under Integrations in the Operant dashboard." : ""}`;
+    ? `Your approval is recorded: ${what} (${progress.approvalsReceived} of ${progress.minApprovals}).`
+    : `${result.status === "approved" ? "Approved" : "Denied"} by <@${ctx.senderId}>: ${what}${always ? "\nI won't ask you before doing this again. You can change that in the Operant dashboard, under Integrations." : ""}`;
   await ctx.respond.editMessage({ text, blocks: [] });
   return { handled: true };
 }
 
 const NOT_RUN_REASONS = {
-  denied: "was denied, so it did not run",
-  expired: "expired before it could run",
-  policy_denied: "did not run, because policy no longer allows it",
-  unconfirmed: "was started but never confirmed. Check the app before trying again",
+  denied: "Not done, because it was denied",
+  expired: "Not done, because nobody answered in time",
+  policy_denied: "Not done, because an admin's policy no longer allows it",
+  unconfirmed: "This may or may not have happened. Check the app before trying again",
 } as const;
 
 export function createApprovalRunner(deps: ApprovalDependencies) {
@@ -158,8 +182,9 @@ export function createApprovalRunner(deps: ApprovalDependencies) {
   let timer: NodeJS.Timeout | null = null;
 
   async function run(claim: ClaimedApproval): Promise<{ summary: string; detail?: string }> {
-    const { principalId, toolName, args, app } = claim.request;
-    if (claim.outcome !== "run") return { summary: `${toolName} ${NOT_RUN_REASONS[claim.outcome]}.` };
+    const { principalId, toolName, args, app, action } = claim.request;
+    const what = describeAction(app, action);
+    if (claim.outcome !== "run") return { summary: `${NOT_RUN_REASONS[claim.outcome]}: ${what}.` };
     let outcome: "succeeded" | "failed" | "unconfirmed";
     let detail: string;
     try {
@@ -175,9 +200,9 @@ export function createApprovalRunner(deps: ApprovalDependencies) {
     }
     await deps.operantClient.completeApproval({ approvalId: claim.approvalId, outcome })
       .catch((error) => deps.log(`approval ${claim.approvalId} ${outcome}, but recording it failed: ${errorMessage(error)}`));
-    const summary = outcome === "succeeded" ? `${toolName} was approved and has run.`
-      : outcome === "failed" ? `${toolName} was approved but failed.`
-        : `${toolName} ${NOT_RUN_REASONS.unconfirmed}.`;
+    const summary = outcome === "succeeded" ? `Done: ${what}.`
+      : outcome === "failed" ? `This was approved but failed: ${what}.`
+        : `${NOT_RUN_REASONS.unconfirmed}: ${what}.`;
     return { summary, detail: truncate(sanitizePipedreamMessage(detail), MAX_RESULT_CHARS, "[cut short]") };
   }
 
@@ -216,7 +241,17 @@ export function createApprovalRunner(deps: ApprovalDependencies) {
 }
 
 function resultText(result: PipedreamToolCallResult): string {
-  return (result.content ?? []).map((block) => block.text ?? JSON.stringify(block)).join("\n");
+  return (result.content ?? []).map((block) => pipedreamSummary(block.text) ?? block.text ?? JSON.stringify(block)).join("\n");
+}
+
+// The full result is raw API output, often with personal details, and this goes to the chat.
+function pipedreamSummary(text = ""): string | undefined {
+  try {
+    const summary = JSON.parse(text)?.exports?.$summary;
+    return typeof summary === "string" ? summary : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 export function errorMessage(error: unknown): string {

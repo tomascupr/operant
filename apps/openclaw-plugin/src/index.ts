@@ -134,7 +134,10 @@ export default definePluginEntry({
     // Memory and skills tools only need the Operant base env, so register them before
     // the Pipedream wiring check (which may short-circuit the rest of registration).
     registerPersonalTool((principalId) => createMemoryWriteTool({ operantClient, principalId }));
-    registerPersonalTool((principalId) => createMemorySearchTool({ operantClient, principalId }));
+    // A scheduled run has its own session, so there the delivery address tells where the answer goes.
+    const inDirectMessage = (ctx: OpenClawPluginToolContext) =>
+      Boolean(ctx.sessionKey?.includes(":direct:") || ctx.deliveryContext?.to?.startsWith("user:"));
+    registerPersonalTool((principalId, ctx) => createMemorySearchTool({ operantClient, principalId, inDirectMessage: inDirectMessage(ctx) }));
     registerPersonalTool((principalId) => createSkillsSearchTool({ operantClient, principalId }));
 
     const pipedream = buildPipedreamWiring(env);

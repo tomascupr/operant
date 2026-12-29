@@ -3997,6 +3997,7 @@ async function handlePluginMemorySearch({ req, res, state }: RouteContext): Prom
   const rows = await queryMemoryEntries(state.pool, workspace.id, {
     q: input.q,
     tags: input.tags,
+    visibility: input.visibility,
     limit: input.limit,
     principalScope: { slackUserId: scope.actorSlackUserId, teamsAadUserId: scope.actorTeamsAadUserId },
   });

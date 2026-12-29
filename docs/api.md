@@ -228,7 +228,7 @@ in the body and resolve the platform (Slack or Teams) from its shape.
 | POST   | `/internal/plugin/pipedream/connect-token` | Plugin creates a Pipedream Connect link for the requesting Slack user.                           |
 | POST   | `/internal/plugin/pipedream/accounts`      | Plugin lists the requesting Slack user's connected Pipedream accounts.                           |
 | POST   | `/internal/plugin/memory/write`            | Write a memory entry from the agent's principal. Redaction + audit applied server-side.          |
-| POST   | `/internal/plugin/memory/search`           | Keyword-search memory for the agent's principal, returning team + own private entries.           |
+| POST   | `/internal/plugin/memory/search`           | Keyword-search memory for the agent's principal, returning team + own private entries, or only team entries with `visibility: "team"`. |
 | POST   | `/internal/plugin/skills/search`           | Keyword-search skill definitions, returning workspace-level results.                             |
 
 `SecretRef IDs` follow `workspaces/<workspaceId>/<path>` for shared

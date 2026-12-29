@@ -71,6 +71,7 @@ export interface MemoryWriteInput {
 
 export interface MemorySearchInput {
   principalId: string;
+  visibility?: "team";
   q?: string;
   tags?: string[];
   limit?: number;

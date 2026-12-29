@@ -283,6 +283,15 @@ test("plugin memory search scopes to team + own-private for the active principal
       assert.equal(auditRows[0][3], null);
       assert.equal(auditRows[0][4], teamsAadId);
       assert.equal(auditRows[0][5], "memory.read");
+
+      const teamOnly = await requestJson(baseUrl, "/internal/plugin/memory/search", {
+        method: "POST",
+        headers: { authorization: "Bearer internal-secret" },
+        body: JSON.stringify({ principalId: teamsAadId, visibility: "team" }),
+      });
+      assert.equal(teamOnly.response.status, 200);
+      assert.match(searchSql, /AND visibility = \$\d+/);
+      assert.ok(searchParams.includes("team"));
     });
   });
 });

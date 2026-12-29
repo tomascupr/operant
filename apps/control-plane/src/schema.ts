@@ -323,6 +323,7 @@ export type PluginMemoryWriteInput = z.infer<typeof pluginMemoryWriteSchema>;
 
 export const pluginMemorySearchSchema = z.object({
   principalId: chatPrincipalIdSchema,
+  visibility: z.literal("team").optional(),
   q: memorySearchQuerySchema.optional(),
   tags: z.array(memoryTagSchema).max(10).default([]),
   limit: memorySearchLimitSchema,

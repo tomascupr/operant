@@ -112,7 +112,9 @@ Use the dashboard tabs left to right for a first deployment:
    dashboard dialog for each high-risk action.
 8. **Knowledge**: search and manage team memory entries and admin-curated skill
    definitions. Memory entries are private by default (visible only to the
-   owner) or shared as team-visible (visible to all workspace members). Skills
+   owner) or shared as team-visible (visible to all workspace members). In a
+   channel the agent searches only team entries, because everyone there can read
+   the answer. Skills
    are workspace-shared procedures that admins define; agents retrieve them via
    the operant_skills_search tool. Both are RBAC-gated and audit-attested.
 9. **Workflows**: author governed recurring agent runs (cron or interval).

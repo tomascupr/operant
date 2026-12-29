@@ -96,15 +96,21 @@ test("memory_write defaults visibility/tags to undefined when omitted", async ()
 
 test("memory_search propagates q and clamps limit to 50", async () => {
   const captures: Captures = {};
-  const tool = createMemorySearchTool(deps("U_alice", captures));
+  const tool = createMemorySearchTool({ ...deps("U_alice", captures), inDirectMessage: true });
   const body = parseFirstTextBlock(await tool.execute("call-1", { q: "  note ", limit: 999 })) as { entries: unknown[] };
   assert.equal(body.entries.length, 1);
   assert.deepEqual(captures.search, { principalId: "U_alice", q: "note", tags: undefined, limit: 50 });
 });
 
+test("memory_search leaves private entries out of channels", async () => {
+  const captures: Captures = {};
+  await createMemorySearchTool({ ...deps("U_alice", captures), inDirectMessage: false }).execute("call-1", { q: "note" });
+  assert.equal(captures.search?.visibility, "team");
+});
+
 test("memory_search refuses without a principal", async () => {
   const captures: Captures = {};
-  const tool = createMemorySearchTool(deps(null, captures));
+  const tool = createMemorySearchTool({ ...deps(null, captures), inDirectMessage: true });
   const body = parseFirstTextBlock(await tool.execute("call-1", {})) as { error: string };
   assert.equal(body.error, "missing_principal_context");
 });

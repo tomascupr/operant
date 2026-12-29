@@ -87,11 +87,12 @@ export function createMemoryWriteTool(deps: MemoryToolDependencies) {
   };
 }
 
-export function createMemorySearchTool(deps: MemoryToolDependencies) {
+// Anyone in a channel can read the answer, so private entries are only searched in a direct message.
+export function createMemorySearchTool(deps: MemoryToolDependencies & { inDirectMessage: boolean }) {
   return {
     name: "operant_memory_search",
     label: "Search Memory",
-    description: "Search remembered context by keyword. Returns workspace team entries plus the current user's own private entries.",
+    description: "Search what people asked you to remember. Use this first when someone asks about something remembered or saved; chat history does not hold it. Returns team entries and, only in a direct message, the current user's own private entries.",
     parameters: SearchParameters,
     execute: async (_toolCallId: string, rawParams: unknown) => {
       if (!deps.principalId) return jsonResult({ error: "missing_principal_context" });
@@ -99,6 +100,7 @@ export function createMemorySearchTool(deps: MemoryToolDependencies) {
       const q = typeof params.q === "string" && params.q.trim() ? params.q.trim() : undefined;
       const result = await deps.operantClient.searchMemory({
         principalId: deps.principalId,
+        ...(deps.inDirectMessage ? {} : { visibility: "team" as const }),
         q,
         tags: stringArray(params.tags),
         limit: clampLimit(params.limit, 10),

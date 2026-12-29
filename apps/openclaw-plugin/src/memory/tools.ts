@@ -100,7 +100,7 @@ export function createMemorySearchTool(deps: MemoryToolDependencies & { inDirect
       const q = typeof params.q === "string" && params.q.trim() ? params.q.trim() : undefined;
       const result = await deps.operantClient.searchMemory({
         principalId: deps.principalId,
-        ...(deps.inDirectMessage ? {} : { visibility: "team" as const }),
+        includePrivate: deps.inDirectMessage,
         q,
         tags: stringArray(params.tags),
         limit: clampLimit(params.limit, 10),

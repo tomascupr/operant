@@ -4055,7 +4055,7 @@ async function handlePluginMemorySearch({ req, res, state }: RouteContext): Prom
   const rows = await queryMemoryEntries(state.pool, workspace.id, {
     q: input.q,
     tags: input.tags,
-    visibility: input.visibility,
+    visibility: input.includePrivate ? undefined : "team",
     limit: input.limit,
     principalScope: { slackUserId: scope.actorSlackUserId, teamsAadUserId: scope.actorTeamsAadUserId },
   });
@@ -4065,7 +4065,7 @@ async function handlePluginMemorySearch({ req, res, state }: RouteContext): Prom
     ...principalAuditIds(principal),
     eventType: "memory.read",
     resourceType: "memory",
-    metadata: { q: input.q ?? null, count: rows.length, platform: principal.platform, principalId: principal.principalId, source: "plugin" },
+    metadata: { q: input.q ?? null, includePrivate: input.includePrivate, count: rows.length, platform: principal.platform, principalId: principal.principalId, source: "plugin" },
   });
   sendJson(res, 200, { entries: rows });
 }

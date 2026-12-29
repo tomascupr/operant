@@ -267,7 +267,7 @@ test("plugin memory search scopes to team + own-private for the active principal
       const res = await requestJson(baseUrl, "/internal/plugin/memory/search", {
         method: "POST",
         headers: { authorization: "Bearer internal-secret" },
-        body: JSON.stringify({ principalId: teamsAadId, q: "note" }),
+        body: JSON.stringify({ principalId: teamsAadId, q: "note", includePrivate: true }),
       });
       assert.equal(res.response.status, 200);
       assert.equal((res.body.entries as unknown[]).length, 1);
@@ -287,7 +287,7 @@ test("plugin memory search scopes to team + own-private for the active principal
       const teamOnly = await requestJson(baseUrl, "/internal/plugin/memory/search", {
         method: "POST",
         headers: { authorization: "Bearer internal-secret" },
-        body: JSON.stringify({ principalId: teamsAadId, visibility: "team" }),
+        body: JSON.stringify({ principalId: teamsAadId }),
       });
       assert.equal(teamOnly.response.status, 200);
       assert.match(searchSql, /AND visibility = \$\d+/);

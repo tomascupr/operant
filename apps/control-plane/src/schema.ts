@@ -327,7 +327,8 @@ export type PluginMemoryWriteInput = z.infer<typeof pluginMemoryWriteSchema>;
 
 export const pluginMemorySearchSchema = z.object({
   principalId: chatPrincipalIdSchema,
-  visibility: z.literal("team").optional(),
+  // Off by default, so a caller that forgets it cannot show private entries in a channel.
+  includePrivate: z.boolean().default(false),
   q: memorySearchQuerySchema.optional(),
   tags: z.array(memoryTagSchema).max(10).default([]),
   limit: memorySearchLimitSchema,

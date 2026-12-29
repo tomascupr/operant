@@ -72,7 +72,7 @@ export interface MemoryWriteInput {
 
 export interface MemorySearchInput {
   principalId: string;
-  visibility?: "team";
+  includePrivate: boolean;
   q?: string;
   tags?: string[];
   limit?: number;
@@ -175,7 +175,7 @@ export interface OperantClient {
   listPipedreamAccounts(input: { principalId: string; app?: string }): Promise<{ accounts: PipedreamAccountSummary[] }>;
   writeMemory(input: MemoryWriteInput): Promise<{ id: string; createdAt: string }>;
   searchMemory(input: MemorySearchInput): Promise<{ entries: MemoryEntry[] }>;
-  searchSkills(input: MemorySearchInput): Promise<{ skills: SkillEntry[] }>;
+  searchSkills(input: Omit<MemorySearchInput, "includePrivate">): Promise<{ skills: SkillEntry[] }>;
 }
 
 export interface OperantClientOptions {

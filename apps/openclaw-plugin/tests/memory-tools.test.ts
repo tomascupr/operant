@@ -6,7 +6,7 @@ import { createMemorySearchTool, createMemoryWriteTool, createSkillsSearchTool, 
 interface Captures {
   write?: MemoryWriteInput;
   search?: MemorySearchInput;
-  skills?: MemorySearchInput;
+  skills?: Omit<MemorySearchInput, "includePrivate">;
 }
 
 function stubClient(captures: Captures): OperantClient {
@@ -99,13 +99,13 @@ test("memory_search propagates q and clamps limit to 50", async () => {
   const tool = createMemorySearchTool({ ...deps("U_alice", captures), inDirectMessage: true });
   const body = parseFirstTextBlock(await tool.execute("call-1", { q: "  note ", limit: 999 })) as { entries: unknown[] };
   assert.equal(body.entries.length, 1);
-  assert.deepEqual(captures.search, { principalId: "U_alice", q: "note", tags: undefined, limit: 50 });
+  assert.deepEqual(captures.search, { principalId: "U_alice", includePrivate: true, q: "note", tags: undefined, limit: 50 });
 });
 
 test("memory_search leaves private entries out of channels", async () => {
   const captures: Captures = {};
   await createMemorySearchTool({ ...deps("U_alice", captures), inDirectMessage: false }).execute("call-1", { q: "note" });
-  assert.equal(captures.search?.visibility, "team");
+  assert.equal(captures.search?.includePrivate, false);
 });
 
 test("memory_search refuses without a principal", async () => {

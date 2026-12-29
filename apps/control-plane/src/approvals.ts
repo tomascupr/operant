@@ -202,7 +202,7 @@ export async function decideApproval(pool: Database, input: {
       [approvalId, workspace.id],
     );
     if (!pending.rowCount) {
-      return { statusCode: 404, body: { error: "Pending approval not found" } };
+      return { statusCode: 404, body: { error: "This was already answered, or it expired" } };
     }
     const requirement = pending.rows[0].payload?.operantApproval ?? {};
     const requiredApprovers = [

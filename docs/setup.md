@@ -483,6 +483,9 @@ also ask it to list or cancel their own.
   so. Operant does not know when someone's Slack account is deactivated, so
   remove them from the allowlist too.
 - A scheduled run cannot schedule more tasks.
+- A workspace wipe also stops scheduled tasks and workflows. Operant keeps only
+  their OpenClaw job IDs, refuses each job when it next comes due, and removes it
+  from OpenClaw then.
 - Admins (`workflow:write`) can list and stop everyone's tasks in chat or under
   **Workflows**. Other people see only their own.
 

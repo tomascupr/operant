@@ -74,6 +74,12 @@ test("workspace wipe and export cover user-content tables (memory, skills, sched
   }
 });
 
+test("workspace wipe keeps the job IDs of deleted schedules so their jobs are refused", () => {
+  const schedules = buildWipeStatements("workspace").find((statement) => statement.label === "scheduledWorkflows");
+  assert.match(schedules!.sql, /DELETE FROM scheduled_workflows WHERE workspace_id = \$1 RETURNING openclaw_cron_id/);
+  assert.match(schedules!.sql, /INSERT INTO wiped_schedule_jobs/);
+});
+
 test("retention purge targets operational time-series records only", () => {
   const labels = buildRetentionPurgeStatements().map((statement) => statement.label);
   assert.deepEqual(labels, ["usageEvents", "modelSpending", "usageEventsLinkedToExpiredSessions", "jobsLinkedToExpiredSessions", "jobs", "sessions", "approvals", "auditLogs"]);

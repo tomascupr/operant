@@ -103,7 +103,13 @@ export async function startScheduledRun(db: Queryable, workspace: Workspace, job
     [workspace.id, jobId],
   );
   const row = found.rows[0];
-  if (!row) return { status: "unknown" };
+  if (!row) {
+    const wiped = await db.query(
+      `SELECT 1 FROM wiped_schedule_jobs WHERE workspace_id = $1 AND openclaw_cron_id = $2`,
+      [workspace.id, jobId],
+    );
+    return wiped.rowCount ? { status: "stop", notice: null, remove: true } : { status: "unknown" };
+  }
   // Dashboard workflows keep their job so an admin can enable them again.
   if (!row.enabled) return { status: "stop", notice: null, remove: row.from_chat };
 

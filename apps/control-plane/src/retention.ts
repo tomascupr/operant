@@ -76,7 +76,18 @@ export function buildWipeStatements(scope: RetentionWipeScope): WipeStatement[] 
         { label: "approvalPolicies", sql: "DELETE FROM approval_policies WHERE workspace_id = $1" },
         { label: "memoryEntries", sql: "DELETE FROM memory_entries WHERE workspace_id = $1" },
         { label: "skillDefinitions", sql: "DELETE FROM skill_definitions WHERE workspace_id = $1" },
-        { label: "scheduledWorkflows", sql: "DELETE FROM scheduled_workflows WHERE workspace_id = $1" },
+        {
+          label: "scheduledWorkflows",
+          // One statement, so a job attached during the wipe is either kept here or never attached.
+          sql: `WITH deleted AS (
+                  DELETE FROM scheduled_workflows WHERE workspace_id = $1 RETURNING openclaw_cron_id
+                ), refused AS (
+                  INSERT INTO wiped_schedule_jobs (workspace_id, openclaw_cron_id)
+                  SELECT $1, openclaw_cron_id FROM deleted WHERE openclaw_cron_id IS NOT NULL
+                  ON CONFLICT DO NOTHING
+                )
+                SELECT 1 FROM deleted`,
+        },
         { label: "credentials", sql: "DELETE FROM integration_credentials WHERE workspace_id = $1" },
       ];
   }

@@ -2023,11 +2023,26 @@ async function runSmoke(baseUrl, internalToken, options = {}) {
     approvalId: approval.id,
     secrets: [slackBotToken, slackAppToken, modelApiKey, integrationSecretValue],
   });
+  // Jobs outlive the wipe in OpenClaw, so Operant must still refuse them. Dashboard workflows too.
+  const wipedJobs = [];
+  if (options.runSql && internalToken) {
+    for (const delivery of ["NULL", `'{"channel":"slack","to":"user:U1"}'`]) {
+      const jobId = `job-wiped-${wipedJobs.length}-${suffix}`;
+      wipedJobs.push(jobId);
+      await options.runSql(`INSERT INTO scheduled_workflows (workspace_id, owner_principal_id, owner_platform, name, schedule_kind, schedule_expression, target_channel, message, delivery, openclaw_cron_id)
+        VALUES ('${summary.workspaceId}', 'U1', 'slack', '${jobId}', 'every', '1d', 'U1', 'hi', ${delivery}, '${jobId}')`);
+    }
+  }
   const workspaceWipe = await request(baseUrl, "/api/wipe", { method: "POST", token: adminToken, body: { scope: "workspace" } });
   if ((workspaceWipe.payload?.deleted?.adminSessions ?? 0) < 1) {
     fail("Workspace wipe did not revoke dashboard admin sessions");
   }
   await request(baseUrl, "/api/auth/me", { token: adminToken, expectStatus: 401 });
+  if (wipedJobs.length && workspaceWipe.payload.deleted.scheduledWorkflows < wipedJobs.length) fail("Workspace wipe did not delete scheduled workflows");
+  for (const jobId of wipedJobs) {
+    const run = await request(baseUrl, "/internal/plugin/schedules/run", { method: "POST", internalToken, body: { jobId } });
+    if (run.status !== "stop" || !run.remove) fail(`A job from before the workspace wipe could still run: ${JSON.stringify(run)}`);
+  }
 
   log("Smoke passed.");
   log(JSON.stringify({

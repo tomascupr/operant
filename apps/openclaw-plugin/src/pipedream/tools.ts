@@ -65,11 +65,13 @@ async function evaluatePipedreamPolicy(
   deps: PipedreamToolDependencies,
   app: string,
   action: string,
+  readOnly?: boolean,
 ): Promise<PolicyDecision> {
   return deps.operantClient.checkPolicy({
     principalId: deps.principalId,
     tool: `pipedream:${app}`,
     action,
+    readOnly,
   });
 }
 
@@ -173,8 +175,9 @@ async function requestApproval(
   principalId: string,
   toolName: string,
   args: Record<string, unknown>,
+  confirm: boolean,
 ) {
-  const request = { principalId, toolName, ...deriveAppAction(toolName), args, origin: deps.origin };
+  const request = { principalId, toolName, ...deriveAppAction(toolName), args, ...(confirm ? { confirm: true as const } : {}), origin: deps.origin };
   const ticket = await deps.operantClient.requestApproval(request).catch(() => null);
   if (!ticket) return { error: "approval_request_failed", toolName, message: "The action did not run and no approval was requested." };
   if (ticket.status === "no_approval_rule") {
@@ -184,7 +187,13 @@ async function requestApproval(
       message: `The action did not run. It needs approval, but no enabled approval rule names an approver for ${ticket.action} on ${ticket.resource}. An Operant admin can add one.`,
     };
   }
-  const askedInSlack = ticket.duplicate ? [] : await sendApprovalCards(deps, ticket, request);
+  // Asking for a confirmation again shows the card again, in case the first one got lost.
+  const askedInSlack = ticket.duplicate && !confirm ? [] : await sendApprovalCards(deps, ticket, request);
+  if (confirm) {
+    return askedInSlack.length > 0
+      ? { status: "confirmation_pending", toolName, message: "The action has not run. The requester was just asked in Slack to approve or deny it. Operant runs it once if they approve and reports the result in this chat. Do not call this tool again for the same action." }
+      : { error: "confirmation_not_delivered", toolName, message: "The action did not run, because the request to confirm it could not be shown in Slack. Try again." };
+  }
   return {
     status: "approval_pending",
     toolName,
@@ -209,7 +218,8 @@ export function createPipedreamRunActionTool(deps: RunActionDependencies) {
       if (!toolName) return jsonResult({ error: "missing_toolName" });
       if (!deps.principalId) return jsonResult({ error: "missing_principal_context", toolName });
       const { app, action } = deriveAppAction(toolName);
-      const decision = await evaluatePipedreamPolicy(deps, app, action).catch(() => null);
+      const readOnly = await deps.pipedreamClient.isReadOnly(deps.principalId, toolName, app);
+      const decision = await evaluatePipedreamPolicy(deps, app, action, readOnly).catch(() => null);
       if (!decision) return jsonResult({ error: "policy_check_failed", toolName });
       if (decision.effect === "deny") {
         return jsonResult({ error: "policy_denied", toolName, reasons: decision.reasons });
@@ -217,8 +227,8 @@ export function createPipedreamRunActionTool(deps: RunActionDependencies) {
       const args = params.args && typeof params.args === "object" && !Array.isArray(params.args)
         ? (params.args as Record<string, unknown>)
         : undefined;
-      if (decision.effect === "approval_required") {
-        return jsonResult(await requestApproval(deps, deps.principalId, toolName, args ?? {}));
+      if (decision.effect === "approval_required" || decision.effect === "confirm") {
+        return jsonResult(await requestApproval(deps, deps.principalId, toolName, args ?? {}, decision.effect === "confirm"));
       }
       const result = await deps.pipedreamClient.callTool(deps.principalId, toolName, args, app);
       return wrapPipedreamResult(result);

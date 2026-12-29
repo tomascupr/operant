@@ -72,6 +72,32 @@ test("mints an access token then forwards tools/list with the bearer + user-id +
   );
 });
 
+test("only actions Pipedream marks as read-only count as read-only", async () => {
+  let up = true;
+  await withPipedreamStub(
+    (req) => {
+      if (req.url === "/oauth/token") return { status: 200, body: { access_token: "t", expires_in: 3600 } };
+      if (!up) return { status: 503, body: {} };
+      return { status: 200, body: { jsonrpc: "2.0", id: 1, result: { tools: [
+        { name: "gmail-find-email", annotations: { readOnlyHint: true } },
+        { name: "gmail-send-email", annotations: { readOnlyHint: false } },
+        { name: "gmail-unmarked" },
+      ] } } };
+    },
+    async (stub) => {
+      const client = createPipedreamClient({
+        mcpUrl: `${stub.baseUrl}/mcp`, tokenUrl: `${stub.baseUrl}/oauth/token`,
+        clientId: "id", clientSecret: "secret", projectId: "proj_test", environment: "development",
+      });
+      const readOnly = (name: string) => client.isReadOnly("U_alice", name, "gmail");
+      assert.deepEqual([await readOnly("gmail-find-email"), await readOnly("gmail-send-email"), await readOnly("gmail-unmarked")], [true, false, false]);
+      assert.equal(stub.rpcCalls.length, 1);
+      up = false;
+      assert.equal(await readOnly("gmail-unknown"), false);
+    },
+  );
+});
+
 test("parses SSE-formatted JSON-RPC responses (the format Pipedream actually returns)", async () => {
   await withPipedreamStub(
     (req) => {

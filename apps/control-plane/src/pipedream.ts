@@ -23,6 +23,7 @@ export type PipedreamToolListing = {
   name: string;
   description?: string;
   inputSchema?: unknown;
+  annotations?: { readOnlyHint?: boolean };
 };
 
 export type PipedreamConnectToken = {

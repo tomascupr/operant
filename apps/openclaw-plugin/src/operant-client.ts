@@ -1,4 +1,4 @@
-export type PolicyEffect = "allow" | "deny" | "approval_required";
+export type PolicyEffect = "allow" | "deny" | "approval_required" | "confirm";
 
 export interface PolicyDecision {
   effect: PolicyEffect;
@@ -16,6 +16,7 @@ export interface PolicyCheckInput {
   principalId: string | null;
   tool: string;
   action: string;
+  readOnly?: boolean;
 }
 
 export interface PipedreamAppSummary {
@@ -91,6 +92,8 @@ export interface ApprovalRequest {
   app: string;
   action: string;
   args: Record<string, unknown>;
+  // The requester confirms this themselves.
+  confirm?: true;
   origin?: ApprovalOrigin;
 }
 
@@ -162,7 +165,7 @@ export interface OperantClient {
   checkSpending(input: { principalId: string | null }): Promise<SpendingStatus>;
   recordSpending(input: SpendingRecord): Promise<SpendingStatus>;
   requestApproval(input: ApprovalRequest): Promise<ApprovalTicket | { status: "no_approval_rule"; action: string; resource: string }>;
-  decideApproval(input: { approvalId: string; status: "approved" | "denied"; slackUserId: string }): Promise<ApprovalDecisionResult>;
+  decideApproval(input: { approvalId: string; status: "approved" | "denied"; always?: boolean; slackUserId: string }): Promise<ApprovalDecisionResult>;
   claimApproval(): Promise<{ claim: ClaimedApproval | null }>;
   completeApproval(input: { approvalId: string; outcome: "succeeded" | "failed" | "unconfirmed" }): Promise<{ recorded: boolean }>;
   getUserContext(sessionKey: string): Promise<PluginUserContext>;

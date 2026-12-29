@@ -4,7 +4,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { z, ZodError } from "zod";
-import { APPROVAL_COLUMNS, claimApproval, completeApproval, createApproval, decideApproval } from "./approvals.js";
+import { APPROVAL_COLUMNS, claimApproval, completeApproval, createApproval, decideApproval, isOwnConfirmation, listAlwaysAllowed, type ApprovalRequirement } from "./approvals.js";
 import { audit, principalAuditIds, type ChatPrincipal, type Queryable } from "./audit.js";
 import { createSessionToken, hashSessionToken, readBearerToken } from "./auth.js";
 import { createRateLimiter } from "./rate-limit.js";
@@ -27,7 +27,7 @@ import {
   runOpenClawCommand,
   type CronJobSpec,
 } from "./openclaw-ops.js";
-import { evaluatePolicy, evaluateToolOnly, summarizeApprovalRequirement } from "./policy.js";
+import { evaluatePolicy, evaluateToolOnly, requireConfirmation, summarizeApprovalRequirement } from "./policy.js";
 import { createPipedreamConnectClientFromEnv, type PipedreamConnectClient } from "./pipedream.js";
 import { defaultRolePermissions, getUserPermissions, permissionMatches, userHasPermission } from "./rbac.js";
 import { redactRecordForPersistence } from "./redaction.js";
@@ -1681,13 +1681,20 @@ async function handlePipedreamAppActions(context: RouteContext): Promise<void> {
   const appSlug = pipedreamAppSlugSchema.parse(match ? decodeURIComponent(match[1]) : "");
   const client = pipedreamClientForResponse(res);
   if (!client) return;
-  const [tools, toolPolicies] = await Promise.all([
+  const [tools, toolPolicies, alwaysAllowed] = await Promise.all([
     client.listTools({ externalUserId: allowed.actorSlackUserId, appSlug }),
     loadToolPolicies(state.pool, workspace.id),
+    listAlwaysAllowed(state.pool, workspace.id, allowed.actorSlackUserId),
   ]);
   const result = tools.flatMap((tool) => {
     const action = pipedreamActionFromToolName(appSlug, tool.name);
-    const decision = evaluateToolOnly({ tool: `pipedream:${appSlug}`, action, platform: "slack", slackUserId: allowed.actorSlackUserId, userRoleNames: allowed.roles }, { toolPolicies });
+    const decision = requireConfirmation(
+      evaluateToolOnly({ tool: `pipedream:${appSlug}`, action, platform: "slack", slackUserId: allowed.actorSlackUserId, userRoleNames: allowed.roles }, { toolPolicies }),
+      {
+        readOnly: tool.annotations?.readOnlyHint === true,
+        alwaysAllowed: alwaysAllowed.some((row) => row.action === `pipedream:${appSlug}:${action}`),
+      },
+    );
     return decision.effect === "deny"
       ? []
       : [{
@@ -1778,6 +1785,10 @@ async function handlePipedreamDisconnectAccount(context: RouteContext): Promise<
     return;
   }
   await client.deleteAccount(accountId);
+  await state.pool.query(
+    "DELETE FROM always_allowed_actions WHERE workspace_id = $1 AND principal_id = $2 AND split_part(action, ':', 2) = $3",
+    [workspace.id, allowed.actorSlackUserId, account.app],
+  );
   await audit(state.pool, {
     companyId: workspace.company_id,
     workspaceId: workspace.id,
@@ -1789,6 +1800,40 @@ async function handlePipedreamDisconnectAccount(context: RouteContext): Promise<
     metadata: { app: account.app, slackUserId: allowed.actorSlackUserId },
   });
   sendJson(res, 200, { ok: true, accountId });
+}
+
+async function handleAlwaysAllowed(context: RouteContext): Promise<void> {
+  const { req, res, state, url } = context;
+  const workspace = await getWorkspace(state.pool);
+  const allowed = await requirePermissionForWorkspace(context, workspace, { action: "integrations:connect", resource: "integration" });
+  if (!allowed.ok) return;
+  if (!allowed.actorSlackUserId) {
+    sendJson(res, 409, { error: "Always-allowed actions require a Slack user identity" });
+    return;
+  }
+  if (req.method === "GET") {
+    sendJson(res, 200, { items: await listAlwaysAllowed(state.pool, workspace.id, allowed.actorSlackUserId) });
+    return;
+  }
+  const action = policyIdentifierSchema.parse(decodeURIComponent(url.pathname.replace("/api/integrations/always-allowed/", "")));
+  const removed = await state.pool.query(
+    "DELETE FROM always_allowed_actions WHERE workspace_id = $1 AND principal_id = $2 AND action = $3",
+    [workspace.id, allowed.actorSlackUserId, action],
+  );
+  if (!removed.rowCount) {
+    sendJson(res, 404, { error: "Action is not always allowed" });
+    return;
+  }
+  await audit(state.pool, {
+    companyId: workspace.company_id,
+    workspaceId: workspace.id,
+    actorUserId: allowed.actorUserId,
+    actorSlackUserId: allowed.actorSlackUserId,
+    eventType: "approval.always_allow_removed",
+    resourceType: "pipedream_tool",
+    resourceId: action,
+  });
+  sendJson(res, 200, { ok: true });
 }
 
 async function handleUpsertIntegrationCredential(context: RouteContext): Promise<void> {
@@ -2411,7 +2456,9 @@ async function handlePluginApprovalRequest({ req, res, state }: RouteContext): P
   const user = principal ? await findChatUser(state.pool, workspace.company_id, principal) : null;
   const action = `pipedream:${input.app}:${input.action}`;
   const policy = await loadPolicy(state.pool, workspace.id);
-  const requirement = summarizeApprovalRequirement({ action, resource: input.app }, policy);
+  const requirement: ApprovalRequirement = input.confirm
+    ? { matchedPolicyCount: 0, policyNames: [], approverSlackUserIds: [input.principalId], approverTeamsUserIds: [], minApprovals: 1, selfConfirm: true }
+    : summarizeApprovalRequirement({ action, resource: input.app }, policy);
   const created = await createApproval(state.pool, {
     workspace,
     actor: { actorUserId: user?.id ?? null, ...principalAuditIds(principal) },
@@ -2444,12 +2491,15 @@ async function handlePluginApprovalDecision({ req, res, state }: RouteContext): 
   const input = z.object({
     approvalId: z.uuid(),
     status: approvalDecisionStatusSchema,
+    always: z.boolean().optional(),
     slackUserId: slackIdSchema,
   }).parse(await readJson(req));
   const workspace = await getWorkspace(state.pool);
   const user = await findChatUser(state.pool, workspace.company_id, { platform: "slack", principalId: input.slackUserId });
   const requested = { action: "approval:decide", resource: "approval" };
-  if (!user || !(await userHasPermission(state.pool, user.id, workspace.id, requested))) {
+  const permitted = await isOwnConfirmation(state.pool, workspace.id, input.approvalId, input.slackUserId)
+    || (user && await userHasPermission(state.pool, user.id, workspace.id, requested));
+  if (!permitted) {
     await audit(state.pool, {
       companyId: workspace.company_id,
       workspaceId: workspace.id,
@@ -2468,11 +2518,12 @@ async function handlePluginApprovalDecision({ req, res, state }: RouteContext): 
     workspace,
     approvalId: input.approvalId,
     status: input.status,
+    always: input.always,
     actor: {
-      userId: user.id,
+      userId: user?.id ?? null,
       slackUserId: input.slackUserId,
-      teamsAadUserId: user.teams_aad_user_id,
-      principals: principalTags(actorChatPrincipals(input.slackUserId, user.teams_aad_user_id), "slack"),
+      teamsAadUserId: user?.teams_aad_user_id ?? null,
+      principals: principalTags(actorChatPrincipals(input.slackUserId, user?.teams_aad_user_id ?? null), "slack"),
     },
   });
   sendJson(res, 200, { ok: result.statusCode === 200, ...result.body });
@@ -2487,10 +2538,12 @@ async function handlePluginApprovalClaim({ req, res, state }: RouteContext): Pro
     isDeniedByPolicy: async (request) => {
       const principal = resolvePluginPrincipal(request.principalId);
       const { toolPolicies, roleNames } = await loadPrincipalToolContext(state.pool, workspace, principal);
-      return evaluateToolOnly(
+      const { effect } = evaluateToolOnly(
         { tool: `pipedream:${request.app}`, action: request.action, ...principalToolPolicyInput(principal, roleNames) },
         { toolPolicies },
-      ).effect === "deny";
+      );
+      // Nor does the requester's own word count once an admin wants an approver.
+      return effect === "deny" || (effect === "approval_required" && request.confirm === true);
     },
   });
   sendJson(res, 200, { claim });
@@ -3112,7 +3165,12 @@ async function handlePluginPolicyCheck({ req, res, state }: RouteContext): Promi
   const workspace = await getWorkspace(state.pool);
   const principal = resolvePluginPrincipal(input.principalId);
   const { toolPolicies, roleNames } = await loadPrincipalToolContext(state.pool, workspace, principal);
-  const decision = evaluateToolOnly({ tool: input.tool, action: input.action, ...principalToolPolicyInput(principal, roleNames) }, { toolPolicies });
+  let decision = evaluateToolOnly({ tool: input.tool, action: input.action, ...principalToolPolicyInput(principal, roleNames) }, { toolPolicies });
+  // Teams has no buttons to confirm with yet.
+  if (input.readOnly === false && principal?.platform === "slack") {
+    const allowed = await listAlwaysAllowed(state.pool, workspace.id, principal.principalId);
+    decision = requireConfirmation(decision, { readOnly: false, alwaysAllowed: allowed.some((row) => row.action === `${input.tool}:${input.action}`) });
+  }
   if (input.tool.startsWith("pipedream:")) {
     const app = input.tool.slice("pipedream:".length);
     await audit(state.pool, {
@@ -4409,6 +4467,8 @@ async function route(context: RouteContext): Promise<void> {
   if (req.method === "GET" && url.pathname === "/api/integrations/credentials") return handleListIntegrationCredentials(context);
   if (req.method === "POST" && url.pathname === "/api/integrations/credentials") return handleUpsertIntegrationCredential(context);
   if (req.method === "GET" && url.pathname === "/api/integrations/pipedream/apps") return handlePipedreamApps(context);
+  if (req.method === "GET" && url.pathname === "/api/integrations/always-allowed") return handleAlwaysAllowed(context);
+  if (req.method === "DELETE" && url.pathname.startsWith("/api/integrations/always-allowed/")) return handleAlwaysAllowed(context);
   if (req.method === "GET" && url.pathname === "/api/integrations/pipedream/accounts") return handlePipedreamAccounts(context);
   if (req.method === "POST" && url.pathname === "/api/integrations/pipedream/connect-token") return handlePipedreamConnectToken(context);
   if (req.method === "DELETE" && url.pathname.startsWith("/api/integrations/pipedream/accounts/")) return handlePipedreamDisconnectAccount(context);

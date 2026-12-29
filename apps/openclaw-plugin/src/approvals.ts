@@ -1,4 +1,4 @@
-import type { ApprovalOrigin, ApprovalTicket, ClaimedApproval, OperantClient } from "./operant-client.js";
+import type { ApprovalOrigin, ApprovalRequest, ApprovalTicket, ClaimedApproval, OperantClient } from "./operant-client.js";
 import {
   PipedreamClientError,
   sanitizePipedreamMessage,
@@ -17,6 +17,8 @@ export interface ChatMessage {
   literal?: string;
   // Adds Approve and Deny buttons for this approval.
   approvalId?: string;
+  // Also offers Always allow.
+  confirm?: boolean;
 }
 
 export interface ApprovalDependencies {
@@ -42,14 +44,17 @@ export function renderChatPayload(channel: string, message: ChatMessage) {
     });
   }
   if (message.approvalId) {
+    const buttons = message.confirm
+      ? [["approved", "Approve once", "primary"], ["always", "Always allow"], ["denied", "Deny", "danger"]]
+      : [["approved", "Approve", "primary"], ["denied", "Deny", "danger"]];
     blocks.push({
       type: "actions",
-      elements: [["approved", "Approve", "primary"], ["denied", "Deny", "danger"]].map(([decision, label, style]) => ({
+      elements: buttons.map(([decision, label, style]) => ({
         type: "button",
         action_id: `${APPROVAL_NAMESPACE}:${decision}`,
         value: message.approvalId,
         text: { type: "plain_text", text: label },
-        style,
+        ...(style ? { style } : {}),
       })),
     });
   }
@@ -60,14 +65,20 @@ function truncate(text: string, max: number, note: string): string {
   return text.length <= max ? text : `${text.slice(0, max)}\n${note}`;
 }
 
-export function buildApprovalCard(ticket: ApprovalTicket, request: { principalId: string; toolName: string }): ChatMessage {
+type CardRequest = Pick<ApprovalRequest, "principalId" | "toolName" | "confirm" | "origin">;
+
+export function buildApprovalCard(ticket: ApprovalTicket, request: CardRequest): ChatMessage {
   const preview = truncate(JSON.stringify(ticket.preview, null, 2), MAX_PREVIEW_CHARS, "[cut short: open the Operant dashboard to see all of it]");
   const needed = ticket.minApprovals > 1 ? ` Needs ${ticket.minApprovals} approvals.` : "";
+  const requester = mention(request.principalId);
   return {
     // No bold: OpenClaw reads this text as Markdown, and if that changes it, repeats it below the card.
-    text: `Approval needed: ${request.toolName}\nAsked by ${mention(request.principalId)}, and will run with their connected account.${needed}`,
+    text: request.confirm
+      ? `${requester}, should I run ${request.toolName}?\nIt will use your connected account. Only you can answer.`
+      : `Approval needed: ${request.toolName}\nAsked by ${requester}, and will run with their connected account.${needed}`,
     literal: preview,
     approvalId: ticket.approvalId,
+    confirm: request.confirm,
   };
 }
 
@@ -78,13 +89,17 @@ function mention(principalId: string): string {
 export async function sendApprovalCards(
   deps: Pick<ApprovalDependencies, "send" | "log">,
   ticket: ApprovalTicket,
-  request: { principalId: string; toolName: string },
+  request: CardRequest,
 ): Promise<string[]> {
   const card = buildApprovalCard(ticket, request);
+  // People ask in channels without being allowed to message the bot, and OpenClaw ignores
+  // their clicks in a DM, so they confirm where they asked.
+  const askedIn = request.confirm && request.origin?.channel === "slack" ? request.origin : null;
+  const recipients = request.confirm ? [request.principalId] : ticket.cardSlackUserIds;
   const results = await Promise.allSettled(
-    ticket.cardSlackUserIds.map((id) => deps.send({ channel: "slack", to: `user:${id}` }, card)),
+    recipients.map((id) => deps.send(askedIn ?? { channel: "slack", to: `user:${id}` }, card)),
   );
-  return ticket.cardSlackUserIds.filter((id, index) => {
+  return recipients.filter((id, index) => {
     const result = results[index];
     if (result?.status === "fulfilled") return true;
     deps.log(`approval card for ${id} was not delivered: ${errorMessage(result?.reason)}`);
@@ -105,12 +120,14 @@ export async function handleApprovalClick(
   ctx: SlackInteraction,
   onApproved: () => void,
 ): Promise<{ handled: true }> {
-  const [status, approvalId] = ctx.interaction.payload.split(":");
+  const [choice, approvalId] = ctx.interaction.payload.split(":");
+  const always = choice === "always";
+  const status = always ? "approved" : choice;
   if ((status !== "approved" && status !== "denied") || !approvalId) return { handled: true };
   // Slack replaces the card with whatever OpenClaw's respond.reply says, which would lose the buttons.
   const tell = (text: string) => deps.send({ channel: "slack", to: `user:${ctx.senderId}` }, { text });
   const result = await deps.operantClient
-    .decideApproval({ approvalId, status, slackUserId: ctx.senderId })
+    .decideApproval({ approvalId, status, ...(always ? { always } : {}), slackUserId: ctx.senderId })
     .catch(() => null);
   if (!result) {
     await tell("Operant could not be reached, so nothing was decided. Try again.");
@@ -124,7 +141,7 @@ export async function handleApprovalClick(
   const progress = result.approvalDecision;
   const text = result.status === "pending" && progress
     ? `Your approval of ${result.action} is recorded (${progress.approvalsReceived} of ${progress.minApprovals}).`
-    : `${result.status === "approved" ? "Approved" : "Denied"} by <@${ctx.senderId}>: ${result.action}`;
+    : `${result.status === "approved" ? "Approved" : "Denied"} by <@${ctx.senderId}>: ${result.action}${always ? "\nI won't ask you about this action again. Undo that under Integrations in the Operant dashboard." : ""}`;
   await ctx.respond.editMessage({ text, blocks: [] });
   return { handled: true };
 }

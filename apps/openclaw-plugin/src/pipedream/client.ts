@@ -2,6 +2,7 @@ export interface PipedreamToolListing {
   name: string;
   description?: string;
   inputSchema?: unknown;
+  annotations?: { readOnlyHint?: boolean };
 }
 
 export interface PipedreamContentBlock {
@@ -16,6 +17,8 @@ export interface PipedreamToolCallResult {
 
 export interface PipedreamClient {
   listTools(slackUserId: string, appSlug: string): Promise<PipedreamToolListing[]>;
+  // False unless Pipedream says the action only reads.
+  isReadOnly(slackUserId: string, toolName: string, appSlug: string): Promise<boolean>;
   callTool(slackUserId: string, toolName: string, args?: Record<string, unknown>, appSlug?: string): Promise<PipedreamToolCallResult>;
 }
 
@@ -180,10 +183,20 @@ export function createPipedreamClient(options: PipedreamClientOptions): Pipedrea
     return body.result;
   }
 
+  // Filled by every listing, so checking an action the agent just looked up costs no request.
+  const readOnlyByTool = new Map<string, boolean>();
+
+  async function listTools(slackUserId: string, appSlug: string): Promise<PipedreamToolListing[]> {
+    const { tools = [] } = await rpc<{ tools?: PipedreamToolListing[] }>(slackUserId, "tools/list", {}, appSlug);
+    for (const tool of tools) readOnlyByTool.set(tool.name, tool.annotations?.readOnlyHint === true);
+    return tools;
+  }
+
   return {
-    async listTools(slackUserId, appSlug) {
-      const result = await rpc<{ tools?: PipedreamToolListing[] }>(slackUserId, "tools/list", {}, appSlug);
-      return result.tools ?? [];
+    listTools,
+    async isReadOnly(slackUserId, toolName, appSlug) {
+      if (!readOnlyByTool.has(toolName)) await listTools(slackUserId, appSlug).catch(() => []);
+      return readOnlyByTool.get(toolName) ?? false;
     },
     async callTool(slackUserId, toolName, args, appSlug) {
       return rpc<PipedreamToolCallResult>(slackUserId, "tools/call", {

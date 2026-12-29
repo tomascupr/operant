@@ -250,6 +250,8 @@ export const pluginApprovalRequestSchema = z.object({
   app: policyIdentifierSchema.max(120),
   action: policyIdentifierSchema.max(120),
   args: metadataRecordSchema.default({}),
+  // The requester confirms this themselves, instead of the approvers a rule names.
+  confirm: z.literal(true).optional(),
   origin: chatDestinationSchema.extend({ sessionKey: z.string().max(512).optional() }).optional(),
 });
 
@@ -257,6 +259,8 @@ export const pluginPolicyCheckRequestSchema = z.object({
   principalId: chatPrincipalIdSchema.nullable(),
   tool: policyIdentifierSchema,
   action: policyIdentifierSchema,
+  // Sent when an app action is about to run, not when actions are only listed.
+  readOnly: z.boolean().optional(),
 });
 
 export type PluginPolicyCheckRequest = z.infer<typeof pluginPolicyCheckRequestSchema>;
@@ -481,7 +485,8 @@ export type PolicyEvaluationInput = Omit<z.infer<typeof policyEvaluationSchema>,
 };
 
 export type PolicyDecision = {
-  effect: "allow" | "deny" | "approval_required";
+  // "confirm": the person asking must agree first.
+  effect: "allow" | "deny" | "approval_required" | "confirm";
   reasons: string[];
 };
 

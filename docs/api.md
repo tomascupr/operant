@@ -76,6 +76,8 @@ Slack principal in `actor_slack_user_id` for attestation. See
 | GET    | `/api/integrations/pipedream/apps/{slug}/actions`            | session | Preview MCP actions for an app, filtered through Operant tool policy.   |
 | POST   | `/api/integrations/pipedream/connect-token`                  | session | Create a short-lived Pipedream Connect link for the signed-in user.     |
 | DELETE | `/api/integrations/pipedream/accounts/{account_id}`          | session | Revoke one of the signed-in user's connected Pipedream accounts.        |
+| GET    | `/api/integrations/always-allowed`                           | session | List the actions the signed-in user no longer confirms.                 |
+| DELETE | `/api/integrations/always-allowed/{action}`                  | session | Ask the signed-in user about that action again.                         |
 
 ## OpenClaw config & operator checks
 
@@ -213,8 +215,8 @@ in the body and resolve the platform (Slack or Teams) from its shape.
 | POST   | `/internal/openclaw/events`                | Ingest OpenClaw lifecycle events (session start/stop, tool invocation, approval requested).      |
 | POST   | `/internal/plugin/user-context`            | Fetch context for the calling Slack user: roles, allowed channels, tool entitlements.            |
 | POST   | `/internal/plugin/policy-check`            | Plugin asks "can this chat user do `tool/action` in `channel`?" using the same engine as `/api/policy/evaluate`. |
-| POST   | `/internal/plugin/approvals`               | Save an action that policy marked `approval_required`. Returns `pending` with the approvers, or `no_approval_rule`. Identical pending requests return the same approval. |
-| POST   | `/internal/plugin/approvals/decision`      | Record a Slack button click. Applies the same approver, permission, and threshold checks as the dashboard. |
+| POST   | `/internal/plugin/approvals`               | Save an action that policy marked `approval_required`, or with `confirm: true` one its requester must confirm. Returns `pending` with the approvers, or `no_approval_rule`. Identical pending requests return the same approval. |
+| POST   | `/internal/plugin/approvals/decision`      | Record a Slack button click. Applies the same approver, permission, and threshold checks as the dashboard, except that confirming your own action needs no role. `always: true` also stops asking. |
 | POST   | `/internal/plugin/approvals/claim`         | Hand out the next settled approval, at most once: `run`, `denied`, `expired`, `policy_denied`, or `unconfirmed`. |
 | POST   | `/internal/plugin/approvals/complete`      | Record how a claimed action ended: `succeeded`, `failed`, or `unconfirmed`. |
 | POST   | `/internal/plugin/spending/check`          | Plugin asks whether a new run may start. Returns `refusal` (text for the person, or null) and any admin warnings that are due. |

@@ -217,14 +217,15 @@ For execution, the flow is:
    JSON, e.g. `gmail-send-email`, `gmail-list-labels`.
 2. Bot calls `pipedream_run_action {"toolName": "gmail-send-email", "args":
    {...}}`. The plugin re-checks the policy (deny / approval_required / allow)
-   for `pipedream:gmail/send-email`, forwards to Pipedream Connect with the
+   for `pipedream:gmail/send-email`, asks the user first if the action changes
+   something (see below), forwards to Pipedream Connect with the
    Slack user id in `x-pd-external-user-id`, and returns the Pipedream
    response.
 3. **First call per user per app:** Pipedream responds with a connect link
    (`https://pipedream.com/_static/connect.html?token=ctok_...`). The agent
    posts that URL into the Slack thread; the human clicks it, OAuths their own
    account in their browser, then retries. Subsequent calls run under their
-   credentials with no further prompts.
+   credentials without connecting again.
 
 The Pipedream-hosted connect link does not require any new Slack scopes; the
 bot's existing `chat:write` is enough to post the URL.
@@ -235,7 +236,21 @@ To gate or approve Pipedream tools per user/role, use the existing Operant
 `*`). Explicit deny beats approval_required beats allow, same as for any other
 tool.
 
-When an action needs approval:
+Actions that only read run straight away. Pipedream marks which ones do. Before
+any other action, Operant asks the Slack user in the same conversation, showing
+the exact arguments to everyone there. Only that user can answer:
+
+- **Approve once** runs this one action.
+- **Always allow** also stops Operant asking that user about that action, whatever
+  the arguments. They can undo it under **Integrations**, and disconnecting the
+  app undoes it too.
+- **Deny** cancels it.
+
+A tool policy that covers the action decides instead: `deny` blocks it,
+`approval_required` sends it to the approvers below, and `allow` runs it without
+asking. Teams users are not asked yet, because Teams has no buttons to answer with.
+
+When a policy says an action needs approval:
 
 1. Add an approval rule that covers it. Connected-app actions are named
    `pipedream:<app>:<action>` and the resource is the app, so `pipedream:*` on `*`

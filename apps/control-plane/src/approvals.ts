@@ -11,6 +11,8 @@ import { decryptSecret, encryptSecret } from "./secrets.js";
 // the arguments can hold anything; approvers see the redacted copy in `payload`.
 export type ApprovalRequest = z.infer<typeof pluginApprovalRequestSchema>;
 
+export type ApprovalRequirement = ReturnType<typeof summarizeApprovalRequirement> & { selfConfirm?: true };
+
 export type ApprovalActor = {
   userId: string | null;
   slackUserId: string | null;
@@ -40,7 +42,7 @@ export async function createApproval(pool: Database, input: {
   action: string;
   resource: string;
   payload: Record<string, unknown>;
-  requirement: ReturnType<typeof summarizeApprovalRequirement>;
+  requirement: ApprovalRequirement;
   execution?: { request: ApprovalRequest; masterKey: Buffer };
 }): Promise<{ approval: Record<string, any>; duplicate: boolean } | null> {
   const { workspace, actor, action, resource, requirement, execution } = input;
@@ -185,6 +187,7 @@ export async function decideApproval(pool: Database, input: {
   workspace: Workspace;
   approvalId: string;
   status: "approved" | "denied";
+  always?: boolean;
   actor: ApprovalActor;
 }): Promise<ApprovalDecisionResult> {
   const { workspace, approvalId, status, actor } = input;
@@ -229,8 +232,9 @@ export async function decideApproval(pool: Database, input: {
       return { statusCode, body };
     };
 
-    // Separation of duties. Denying your own request is allowed: that is just cancelling it.
-    if (status === "approved" && actor.userId && pending.rows[0].requested_by_user_id === actor.userId) {
+    // Separation of duties, unless the request is for the requester to confirm. Denying your
+    // own request is always allowed: that is just cancelling it.
+    if (status === "approved" && !requirement.selfConfirm && actor.userId && pending.rows[0].requested_by_user_id === actor.userId) {
       return await refuse("self_approval", 403, { error: "You cannot approve your own request" });
     }
     if (requiredApprovers.length < 1 || minApprovals > requiredApprovers.length) {
@@ -264,7 +268,17 @@ export async function decideApproval(pool: Database, input: {
       [approvalId, workspace.id],
     );
     const approvalsReceived = counted.rows[0]?.approvals_received ?? 0;
-    const settled = status === "denied" || approvalsReceived >= minApprovals;
+    // A requester without an Operant account has no user ID to count.
+    const settled = status === "denied" || requirement.selfConfirm || approvalsReceived >= minApprovals;
+    const always = Boolean(input.always && status === "approved" && requirement.selfConfirm);
+    if (always) {
+      await client.query(
+        `INSERT INTO always_allowed_actions (workspace_id, principal_id, action)
+         SELECT workspace_id, $3, action FROM approvals WHERE id = $1 AND workspace_id = $2
+         ON CONFLICT DO NOTHING`,
+        [approvalId, workspace.id, actor.slackUserId],
+      );
+    }
     const result = settled
       ? await client.query(
         `UPDATE approvals
@@ -279,7 +293,26 @@ export async function decideApproval(pool: Database, input: {
          WHERE id = $1 AND workspace_id = $2`,
         [approvalId, workspace.id],
       );
-    await record(settled ? `approval.${status}` : "approval.approval_recorded", { approvalsReceived });
+    await record(settled ? `approval.${status}` : "approval.approval_recorded", { approvalsReceived, ...(always ? { alwaysAllowed: true } : {}) });
     return { statusCode: 200, body: { ...result.rows[0], approvalDecision: { status: settled ? status : "pending", approvalsReceived, minApprovals } } };
   });
+}
+
+// Whether this is a request that this person was asked to confirm, which takes no Operant role.
+export async function isOwnConfirmation(db: Queryable, workspaceId: string, approvalId: string, slackUserId: string): Promise<boolean> {
+  const own = await db.query(
+    `SELECT 1 FROM approvals
+     WHERE id = $1 AND workspace_id = $2
+       AND payload->'operantApproval' @> jsonb_build_object('selfConfirm', true, 'approverSlackUserIds', jsonb_build_array($3::text))`,
+    [approvalId, workspaceId, slackUserId],
+  );
+  return Boolean(own.rowCount);
+}
+
+export async function listAlwaysAllowed(db: Queryable, workspaceId: string, principalId: string): Promise<Array<{ action: string; created_at: string }>> {
+  const allowed = await db.query(
+    "SELECT action, created_at FROM always_allowed_actions WHERE workspace_id = $1 AND principal_id = $2 ORDER BY action",
+    [workspaceId, principalId],
+  );
+  return allowed.rows;
 }

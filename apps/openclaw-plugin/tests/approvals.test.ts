@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { buildApprovalCard, createApprovalRunner, handleApprovalClick, renderChatPayload, type ApprovalDependencies } from "../src/approvals.js";
+import { buildApprovalCard, createApprovalRunner, handleApprovalClick, renderChatPayload, sendApprovalCards, type ApprovalDependencies } from "../src/approvals.js";
 import type { ApprovalDecisionResult, ClaimedApproval, OperantClient } from "../src/operant-client.js";
 import { PipedreamClientError, type PipedreamToolCallResult } from "../src/pipedream/client.js";
 
@@ -26,6 +26,7 @@ async function runClaim(outcome: ClaimedApproval["outcome"], callTool: () => Pro
     } as unknown as OperantClient,
     pipedreamClient: {
       listTools: async () => [],
+      isReadOnly: async () => false,
       callTool: async (...args) => {
         seen.calls.push(args);
         return callTool();
@@ -83,7 +84,26 @@ test("untrusted arguments stay literal and cannot add controls to the approval c
   );
 });
 
-async function click(result: ApprovalDecisionResult | Error) {
+test("a confirmation asks the requester where they asked and offers to always allow", async () => {
+  const ticket = {
+    status: "pending" as const, approvalId: "a1", duplicate: false, expiresAt: "t", minApprovals: 1, cardSlackUserIds: [],
+    approverSlackUserIds: ["U0ALICE"], approverTeamsUserIds: [], preview: {},
+  };
+  const card = buildApprovalCard(ticket, { ...request, confirm: true });
+  assert.match(card.text, /^<@U0ALICE>, should I run gmail-send-email\?/);
+  assert.doesNotMatch(card.text, /[*_~`]/);
+  const actions = renderChatPayload("slack", card).channelData!.slack.blocks[2] as { elements: Array<{ action_id: string; text: { text: string } }> };
+  assert.deepEqual(actions.elements.map((button) => `${button.action_id} ${button.text.text}`), [
+    "operant-approval:approved Approve once", "operant-approval:always Always allow", "operant-approval:denied Deny",
+  ]);
+  const sent: unknown[] = [];
+  const deps = { send: async (origin: unknown) => void sent.push(origin), log: () => {} };
+  assert.deepEqual(await sendApprovalCards(deps, ticket, { ...request, confirm: true }), ["U0ALICE"]);
+  await sendApprovalCards(deps, ticket, { ...request, confirm: true, origin: undefined });
+  assert.deepEqual(sent, [request.origin, { channel: "slack", to: "user:U0ALICE" }]);
+});
+
+async function click(result: ApprovalDecisionResult | Error, choice = "approved") {
   const seen = { decided: [] as unknown[], replies: [] as string[], edits: [] as string[], ran: 0 };
   await handleApprovalClick({
     operantClient: {
@@ -96,7 +116,7 @@ async function click(result: ApprovalDecisionResult | Error) {
     send: async (origin, { text }) => void seen.replies.push(`${origin.to}|${text}`),
   }, {
     senderId: "U_bob",
-    interaction: { payload: "approved:a1" },
+    interaction: { payload: `${choice}:a1` },
     respond: {
       editMessage: async ({ text }) => void seen.edits.push(text),
     },
@@ -109,6 +129,9 @@ test("a click decides as the Slack user who clicked and starts the run", async (
   assert.deepEqual(seen.decided, [{ approvalId: "a1", status: "approved", slackUserId: "U_bob" }]);
   assert.equal(seen.ran, 1);
   assert.match(seen.edits[0]!, /Approved by <@U_bob>/);
+  const always = await click({ ok: true, status: "approved", action: "x" }, "always");
+  assert.deepEqual(always.decided, [{ approvalId: "a1", status: "approved", always: true, slackUserId: "U_bob" }]);
+  assert.match(always.edits[0]!, /won't ask you about this action again/);
 });
 
 test("a click that settles nothing keeps the buttons or shows progress", async () => {

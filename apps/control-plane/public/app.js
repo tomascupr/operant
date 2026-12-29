@@ -804,6 +804,22 @@ function renderPipedreamAccounts(accounts) {
   ], accounts, "No connected accounts", "Connect an app from the marketplace to let Operant act under your account.");
 }
 
+function renderAlwaysAllowed(items) {
+  renderTable($("always-allowed"), [
+    { label: "Action", render: (row) => el("span", { className: "code-chip", textContent: row.action }) },
+    { label: "Since", render: (row) => formatDate(row.created_at) },
+    {
+      label: "Remove",
+      render: (row) => el("button", {
+        type: "button",
+        className: "link-button always-allowed-remove",
+        dataset: { action: row.action },
+        textContent: "Ask me again",
+      }),
+    },
+  ], items, "Nothing is always allowed", "Operant asks you before it changes anything in your connected apps.");
+}
+
 function renderPipedreamMarketplace() {
   const target = $("pipedream-marketplace-grid");
   target.replaceChildren();
@@ -849,7 +865,7 @@ function renderPipedreamActions(appSlug, actions) {
   renderTable(target, [
     { label: "Tool", render: (row) => el("span", { className: "code-chip", textContent: row.toolName }) },
     { label: "Action", render: (row) => text(row.action) },
-    { label: "Policy", render: (row) => statusPill(row.policy?.effect ?? "unknown", row.policy?.effect === "allow" ? "ok" : row.policy?.effect === "approval_required" ? "pending" : "bad") },
+    { label: "Policy", render: (row) => statusPill(row.policy?.effect ?? "unknown", row.policy?.effect === "allow" ? "ok" : ["approval_required", "confirm"].includes(row.policy?.effect) ? "pending" : "bad") },
     { label: "Description", render: (row) => text(row.description) },
   ], actions, `No available actions for ${appSlug}`, "Policy may deny actions or Pipedream may not expose MCP tools for this app.");
 }
@@ -859,20 +875,23 @@ async function loadPipedreamMarketplace(q = "") {
   const params = new URLSearchParams({ limit: "40" });
   if (q) params.set("q", q);
   try {
-    const [apps, accounts] = await Promise.all([
+    const [apps, accounts, alwaysAllowed] = await Promise.all([
       request(`/api/integrations/pipedream/apps?${params}`),
       request("/api/integrations/pipedream/accounts"),
+      request("/api/integrations/always-allowed"),
     ]);
     appState.pipedreamApps = apps.apps ?? [];
     appState.pipedreamAccounts = accounts.accounts ?? [];
     renderPipedreamMarketplace();
     renderPipedreamAccounts(appState.pipedreamAccounts);
+    renderAlwaysAllowed(alwaysAllowed.items ?? []);
     setStatusPill($("pipedream-marketplace-state"), `${appState.pipedreamApps.length} apps`, "ok");
   } catch (error) {
     appState.pipedreamApps = [];
     appState.pipedreamAccounts = [];
     $("pipedream-marketplace-grid").replaceChildren(emptyState("Pipedream unavailable", error.message));
     $("pipedream-accounts").replaceChildren(emptyState("Pipedream unavailable", "Connected accounts could not be loaded."));
+    $("always-allowed").replaceChildren(emptyState("Pipedream unavailable", "Always-allowed actions could not be loaded."));
     setStatusPill($("pipedream-marketplace-state"), "Unavailable", "bad");
   }
 }
@@ -1465,6 +1484,17 @@ $("pipedream-accounts").addEventListener("click", async (event) => {
   try {
     const result = await request(`/api/integrations/pipedream/accounts/${encodeURIComponent(accountId)}`, { method: "DELETE" });
     renderOperationResult("pipedream-result", "Pipedream account disconnected", result);
+    await loadPipedreamMarketplace($("pipedream-search-form").elements.q.value.trim());
+  } catch (error) {
+    toast(error.message);
+  }
+});
+
+$("always-allowed").addEventListener("click", async (event) => {
+  const button = event.target.closest(".always-allowed-remove");
+  if (!button) return;
+  try {
+    await request(`/api/integrations/always-allowed/${encodeURIComponent(button.dataset.action)}`, { method: "DELETE" });
     await loadPipedreamMarketplace($("pipedream-search-form").elements.q.value.trim());
   } catch (error) {
     toast(error.message);

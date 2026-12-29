@@ -62,6 +62,7 @@ function stubPipedreamClient(opts: {
       listCalls.push({ slackUserId, appSlug });
       return opts.list ?? [];
     },
+    isReadOnly: async (_slackUserId, toolName) => toolName === "gmail-list-labels",
     callTool: async (slackUserId, toolName, args, appSlug) => {
       callCalls.push({ slackUserId, toolName, args, appSlug });
       return opts.callResult ?? { content: [{ type: "text", text: "ok" }] };
@@ -227,6 +228,43 @@ test("run_action asks reachable approvers and does not run the action", async ()
   assert.deepEqual(sent, ["user:U_carol"]);
   assert.deepEqual(requested, { principalId: "U_alice", toolName: "gmail-send-email", app: "gmail", action: "send-email", args: { to: "x" }, origin });
   assert.equal(pipedreamClient.callCalls.length, 0);
+});
+
+test("run_action asks the requester again when a confirmation is repeated, and says if it was not shown", async () => {
+  const checked: unknown[] = [];
+  const sent: string[] = [];
+  let reachable = true;
+  const pipedreamClient = stubPipedreamClient();
+  const base = stubOperantClient(() => "confirm");
+  const tool = createPipedreamRunActionTool(deps({
+    pipedreamClient,
+    send: async (target) => {
+      if (!reachable) throw new Error("cannot DM");
+      sent.push(target.to);
+    },
+    operantClient: {
+      ...base,
+      checkPolicy: async (input) => {
+        checked.push(input.readOnly);
+        return input.readOnly ? { effect: "allow", reasons: [] } : base.checkPolicy(input);
+      },
+      requestApproval: async (input) => {
+        assert.equal(input.confirm, true);
+        return {
+          status: "pending", approvalId: "a1", duplicate: true, expiresAt: "t", preview: {}, minApprovals: 1,
+          approverSlackUserIds: ["U_alice"], approverTeamsUserIds: [], cardSlackUserIds: [],
+        };
+      },
+    },
+  }));
+  const run = async (toolName: string) => (await tool.execute("call-1", { toolName })) as Parameters<typeof parseFirstTextBlock>[0];
+  assert.equal((parseFirstTextBlock(await run("gmail-send-email")) as { status?: string }).status, "confirmation_pending");
+  reachable = false;
+  assert.equal((parseFirstTextBlock(await run("gmail-send-email")) as { error?: string }).error, "confirmation_not_delivered");
+  assert.equal(pipedreamClient.callCalls.length, 0);
+  await run("gmail-list-labels");
+  assert.equal(pipedreamClient.callCalls.length, 1);
+  assert.deepEqual([checked, sent], [[false, false, true], ["user:U_alice"]]);
 });
 
 test("run_action explains when no approval rule names an approver", async () => {

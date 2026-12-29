@@ -575,6 +575,37 @@ async function runApprovalExecutionSmoke(baseUrl, internalToken, { adminToken, r
   if ((await plugin("/complete", { approvalId: first.approvalId, outcome: "failed" })).recorded) fail("Completion was recorded twice");
   if ((await listed(first.approvalId)).execution_status !== "succeeded") fail("Dashboard list did not show the run outcome");
 
+  const check = (principalId, readOnly) => request(baseUrl, "/internal/plugin/policy-check", {
+    method: "POST", internalToken, body: { principalId, tool: "pipedream:gmail", action: "send-email", readOnly },
+  });
+  const confirmed = (note) => plugin("", {
+    principalId: approverId, toolName: "gmail-send-email", app: "gmail", action: "send-email", args: { note }, confirm: true,
+  });
+  if ((await check(approverId, true)).effect !== "allow") fail("Reading from a connected app asked for confirmation");
+  if ((await check(approverId, false)).effect !== "confirm") fail("Changing a connected app did not ask for confirmation");
+  // Nobody has added this person in Operant, so they have no role.
+  const outsider = `UNOROLE${suffix}`;
+  const own = await plugin("", { principalId: outsider, toolName: "gmail-send-email", app: "gmail", action: "send-email", args: {}, confirm: true });
+  if ((await decide(own.approvalId, "approved")).ok) fail("Someone else confirmed a request meant for the requester");
+  if (!(await decide(own.approvalId, "approved", outsider)).ok || (await claim())?.outcome !== "run") fail("A requester without a role could not confirm their own action");
+  const always = await confirmed("always");
+  if (!(await plugin("/decision", { approvalId: always.approvalId, status: "approved", always: true, slackUserId: approverId })).ok) fail("Always allow was refused");
+  if ((await claim())?.outcome !== "run") fail("An always-allowed action did not run");
+  if ((await check(approverId, false)).effect !== "allow") fail("An always-allowed action asked again");
+  if ((await check(outsider, false)).effect !== "confirm") fail("Always allow leaked to another person");
+  if (runSql) {
+    const overtaken = await confirmed("overtaken");
+    await decide(overtaken.approvalId, "approved");
+    await runSql("INSERT INTO tool_policies (workspace_id, tool, action, effect) SELECT id, 'pipedream:gmail', 'send-email', 'approval_required' FROM workspaces");
+    const effects = [(await check(approverId, false)).effect, (await claim())?.outcome];
+    await runSql("DELETE FROM tool_policies WHERE tool = 'pipedream:gmail'");
+    if (effects.join() !== "approval_required,policy_denied") fail(`A person's own word overrode an approval policy: ${effects}`);
+  }
+  const grant = "/api/integrations/always-allowed";
+  if ((await request(baseUrl, grant, { token: adminToken })).items.map((item) => item.action).join() !== "pipedream:gmail:send-email") fail("Always-allowed actions were not listed for their owner");
+  await request(baseUrl, `${grant}/${encodeURIComponent("pipedream:gmail:send-email")}`, { method: "DELETE", token: adminToken });
+  if ((await check(approverId, false)).effect !== "confirm") fail("A removed always-allow still applied");
+
   const denied = await ask("denied");
   await decide(denied.approvalId, "denied");
   if ((await claim())?.outcome !== "denied" || (await claim())) fail("A denial was not reported exactly once");

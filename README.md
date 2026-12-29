@@ -19,8 +19,7 @@ one shared Claude in your channels that acts for everyone. Every
 employee's actions land in the audit log under "the workspace did it."
 Operant doesn't. Each person finds the app they need, connects their own
 Gmail, Notion, GitHub, Linear, HubSpot, or other Pipedream account, and
-asks the agent to work right where they already are, in Slack or Microsoft
-Teams. The agent calls tools under that human's own connection, and every
+asks the agent to work right where they already are, in Slack. The agent calls tools under that human's own connection, and every
 session, policy decision, and tool call names the person who triggered it.
 
 ![Operant dashboard: Setup tab at first load](docs/assets/dashboard.png)
@@ -72,7 +71,7 @@ Official images are published to GHCR on every release:
 | `ghcr.io/tomascupr/operant/control-plane` | `linux/amd64`, `linux/arm64` |
 | `ghcr.io/tomascupr/operant/openclaw-gateway` | `linux/amd64` |
 
-Tags track the release: `latest`, `0.6.0`, `0.6`. The control plane runs
+Tags track the release: `latest`, `0.7.0`, `0.7`. The control plane runs
 standalone against any Postgres — it migrates on boot:
 
 ```bash
@@ -125,7 +124,7 @@ Teams. Here is where Operant sits.
 | Per-human audit | Workspace-level | Session-level | Every session, policy decision, and tool call names the person who triggered it |
 | RBAC + custom roles | Vendor-defined tiers | Not built in | Six built-in roles plus arbitrary `(action, resource)` grants |
 | Named-approver gates | Varies | Not built in | Per app/action, with minimum-approval rules |
-| Slack and Teams as one identity | Per-product | Per-channel plugin | Dual-identity: one person, one policy and audit trail across both |
+| Slack and Teams as one identity | Per-product | Per-channel plugin | Dual-identity: one person, one policy and audit trail across both (Teams is paused in this release) |
 | Credentials | Vendor-held | Your config files | BYOK, AES-256-GCM encrypted in your Postgres |
 
 ### Operant vs Claude Tag
@@ -141,14 +140,14 @@ to a vendor, or that need per-person identity, model choice, and policy.
 | --- | --- | --- |
 | Where it runs | Anthropic-hosted SaaS | Self-hosted in your own infrastructure |
 | License | Proprietary | MIT, open source |
-| Model | Opus 4.8 only | BYOK — any model (Anthropic, OpenAI, …) |
+| Model | Claude only (Opus 4.8 at launch) | BYOK — any model (Anthropic, OpenAI, …) |
 | In-channel identity | One shared Claude acts for everyone | Every action runs as the human who asked |
 | Tool access | Sources connected to the shared agent | Each person's own per-user OAuth to 3,000+ tools |
-| Platforms | Slack today (Teams planned) | Slack and Teams today, one identity across both |
-| Governance | Admin tool/data scopes, spend limits, activity logs | RBAC + custom roles, named-approver gates, channel/tool/approval policy, retention export and wipe |
+| Platforms | Slack today (Teams planned) | Slack today (Teams support is paused, see above) |
+| Governance | Admin tool/data scopes, spend limits, activity logs | RBAC + custom roles, named-approver gates, channel/tool/approval policy, monthly spending limits, retention export and wipe |
 | Where your data lives | Channel history and learned memory in Anthropic's cloud | Your Postgres, inside your trust boundary, AES-256-GCM at rest |
-| Autonomy | Ambient mode acts proactively across the org | Work runs when asked; risky actions gate on policy and named approvers |
-| Access | Enterprise/Team contract; auto-migrates from Claude in Slack on Aug 3, 2026 | Free; clone and run |
+| Autonomy | Ambient mode acts proactively across the org | Work runs when asked or on a schedule someone set; changes in your own apps wait for your OK, risky actions for named approvers |
+| Access | Claude Enterprise or Team plan; replaced Claude in Slack on Aug 3, 2026 | Free; clone and run |
 
 **Pick Claude Tag** if you are all-in on Anthropic, want zero-ops, and are
 comfortable with Anthropic holding your Slack and tool data. **Pick Operant**
@@ -161,11 +160,12 @@ control.
 - **Connect tools yourself.** The dashboard has an Integrations marketplace
   backed by Pipedream Connect: search apps, connect/reconnect accounts,
   preview actions, and revoke access.
-- **Ask in Slack or Teams.** OpenClaw owns chat ingress (Slack Socket
-  Mode, Teams webhook), threading, files, browser/cloud-computer
+- **Ask in Slack.** OpenClaw owns chat ingress (Slack Socket Mode), threading, files, browser/cloud-computer
   execution, and tool calling; Operant adds the control plane around it.
 - **Act as the human.** Tool calls use the requester's Pipedream external
   user id, not a shared service account.
+- **Confirm changes.** Before the agent changes something in your connected
+  apps, it asks you in the same conversation: approve once, always allow, or deny.
 - **Control risky work.** Admins gate apps/actions with policy and
   named-approver rules before work runs.
 - **Audit every run.** Sessions, jobs, policy decisions, Pipedream
@@ -176,7 +176,8 @@ control.
 
 - Self-serve OAuth across 3,000+ SaaS tools via the Operant OpenClaw
   plugin and Pipedream Connect. Users connect apps from the dashboard or
-  ask the agent, in Slack or Teams, for a connect link.
+  ask the agent in Slack for a connect link. Reading runs straight away, and
+  changes ask the person first.
 - Six built-in roles (`owner`, `admin`, `integration_admin`,
   `billing_usage_admin`, `member`, `viewer`) plus arbitrary custom
   `(action, resource)` permissions. Channel allowlists, per-user (Slack
@@ -196,6 +197,8 @@ control.
   Materialization is fails-soft and reconciled back from the gateway.
 - Scheduling from chat: anyone can ask for a reminder or recurring task. It runs
   as that person with their current access, approvals, and spending limits.
+- Monthly spending limits in US dollars for the workspace and for each person, with
+  a warning to admins at 80%.
 - One Postgres for state, optional Redis profile, Docker Compose
   topology with localhost-bound host ports and a per-workspace trust
   boundary. Helm chart and Fly artifacts ship for graduation.
@@ -209,10 +212,11 @@ control.
 | App marketplace | Pipedream catalog search and curated local app cards |
 | Per-user OAuth | Pipedream Connect accounts keyed by each chat user (Slack member ID or Teams AAD ID) |
 | App/action policy | `pipedream:<app>` tool rules and role/user scopes |
-| Approvals | Named approvers, minimum approvals, decisions in Slack or the dashboard |
+| Approvals | People confirm changes in their own apps; named approvers and minimum approvals by policy; decisions in Slack or the dashboard |
+| Spending limits | Monthly US dollar limits per workspace and per person |
 | Audit and usage | Postgres audit log, sessions/jobs, per-user token and cost rows |
 | Memory and skills | Dashboard Knowledge view, team/private isolation, RBAC-gated, audit-attested |
-| Scheduled workflows | Dashboard Workflows view, governed cron/interval runs materialized into OpenClaw cron, RBAC-gated, audit-attested |
+| Scheduled workflows | Reminders and recurring tasks from chat, and the dashboard Workflows view: governed cron/interval runs materialized into OpenClaw cron, RBAC-gated, audit-attested |
 | Self-hosting | Docker Compose first, Helm/Fly artifacts for graduation |
 
 ![A real Operant deployment in Slack: multi-thread workspace activity from real users](docs/assets/slack-real-workspace.png)
@@ -224,6 +228,10 @@ control.
 
 Operant ships in small, governed increments. Recent releases:
 
+- **v0.7** Approved app actions run once and report back, people confirm changes in
+  their own apps, monthly spending limits, scheduling from chat, and OpenClaw
+  2026.12.22. Microsoft Teams is paused.
+- **v0.6** Official container images and a one-command install.
 - **v0.5** Governed scheduled workflows: recurring agent runs that Operant
   authors, RBAC-gates, and audits, then materializes into OpenClaw cron.
 - **v0.4** Governed team memory and admin-curated skill definitions,

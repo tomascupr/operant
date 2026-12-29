@@ -36,6 +36,13 @@ text with token-shaped strings and sensitive keys stripped:
 - Skill definitions (admin-curated, workspace-shared named text procedures),
   with body and trigger_hint redacted before INSERT and indexed for full-text
   search.
+- Tasks people schedule from chat: name, message, schedule, and where results go.
+- The copy of an app action's arguments that approvers see.
+
+The exact arguments of an app action waiting for approval are stored AES-256-GCM
+encrypted and deleted once it has run or been turned down. They are left out of
+exports. For spending limits, Operant stores the person, model, token counts, and
+cost of each run, never message text.
 
 Memory visibility is enforced server-side in SQL: an agent or non-admin only
 ever sees team entries plus its own private entries, so private context never
@@ -61,8 +68,9 @@ instead of, or alongside, the Pipedream marketplace.
 
 ## Chat transport
 
-Chat message content transits the chat vendor in both directions and is not
-stored by Operant. Slack messages flow over Slack Socket Mode; Teams messages
+Chat message content transits the chat vendor in both directions. Operant does not
+store conversations, only what people ask it to remember, schedule, or do in an app
+(see above). Slack messages flow over Slack Socket Mode; Teams messages
 are delivered by Microsoft Azure Bot Service to the OpenClaw gateway webhook
 (`/api/messages`). For Teams deployments, message content in transit plus
 Teams/Microsoft Entra (AAD) identifiers are handled by Microsoft-controlled

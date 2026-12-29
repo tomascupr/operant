@@ -12,6 +12,11 @@ npm — distribution is through the Operant gateway image.
 
 - **`operant_ping`** — health check; always registered. Returns
   `{ ok, timestamp }`.
+- **`operant_memory_write`**, **`operant_memory_search`**,
+  **`operant_skills_search`**: governed memory and skills. A search returns private
+  entries only in a direct message.
+- **`operant_schedule_create`**, **`operant_schedule_list`**,
+  **`operant_schedule_cancel`**: reminders and recurring tasks set up from chat.
 - **`pipedream_search_apps`** — `{ q?: string, limit?: number }`. Searches the
   Pipedream app catalog through the Operant control plane so the agent can
   discover app slugs before connection or action discovery.
@@ -27,6 +32,9 @@ npm — distribution is through the Operant gateway image.
 - **`pipedream_run_action`** — `{ toolName: string, args?: object }`. Runs the
   Pipedream tool under the Slack user's identity. Returns:
   - `{ error: "policy_denied", ... }` if Operant denies.
+  - `{ status: "confirmation_pending", ... }` if the action changes something and no
+    tool policy covers it. The person is asked in Slack to approve once, always allow,
+    or deny. `confirmation_not_delivered` means they could not be asked.
   - `{ status: "approval_pending", approvalId, approvers, askedInSlack, ... }` if
     policy needs approval. The plugin runs the action once it is approved and posts
     the result in the same chat.
@@ -35,9 +43,12 @@ npm — distribution is through the Operant gateway image.
   - The Pipedream response (often a connect-link URL the user clicks once to
     OAuth their account) otherwise.
 
-The Pipedream tools only register when the five `PIPEDREAM_*` vars plus
+The plugin also checks monthly spending limits before each run and records what it
+cost.
+
+The Pipedream tools only register when the three `PIPEDREAM_PROJECT_*` vars plus
 `OPERANT_MCP_SOURCE_PIPEDREAM_URL` are set in the gateway environment;
-otherwise the plugin logs a warning and only `operant_ping` is exposed.
+otherwise the plugin logs a warning and registers the other tools.
 
 ## Environment
 

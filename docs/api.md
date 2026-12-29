@@ -61,7 +61,7 @@ write. Reads return only existence metadata.
 
 ## Pipedream marketplace
 
-These routes power the self-serve Integrations tab. They require the five
+These routes power the self-serve Integrations tab. They require the
 Pipedream env vars from `.env.example`. Connect links are returned to the
 requesting user but never persisted in audit metadata. Pipedream is a
 third-party sub-processor that stores the brokered end-user OAuth tokens
@@ -92,7 +92,7 @@ parse their output back.
 | GET    | `/api/openclaw/checks`                     | session | Index of available operator checks: `status`, `doctor`, `security-audit`, etc.   |
 | POST   | `/api/openclaw/checks/<name>`              | session | Run an OpenClaw operator check by name. Output parsed into JSON when possible.   |
 | POST   | `/api/openclaw/observations/sync`          | session | Pull sessions/tasks/usage from OpenClaw and mirror into Operant tables.          |
-| GET    | `/api/pipedream/diagnostics`               | session | Validate the five Pipedream env vars and report OAuth/MCP reachability.          |
+| GET    | `/api/pipedream/diagnostics`               | session | Validate the Pipedream env vars and report OAuth/MCP reachability.          |
 
 ## Policy
 
@@ -214,7 +214,7 @@ in the body and resolve the platform (Slack or Teams) from its shape.
 | GET    | `/internal/openclaw/secrets/<refId>`       | Resolve a SecretRef and return the plaintext value. Logs an `integration_credential.resolved` audit row. |
 | POST   | `/internal/openclaw/events`                | Ingest OpenClaw lifecycle events (session start/stop, tool invocation, approval requested).      |
 | POST   | `/internal/plugin/user-context`            | Fetch context for the calling Slack user: roles, allowed channels, tool entitlements.            |
-| POST   | `/internal/plugin/policy-check`            | Plugin asks "can this chat user do `tool/action` in `channel`?" using the same engine as `/api/policy/evaluate`. |
+| POST   | `/internal/plugin/policy-check`            | Plugin asks "can this chat user do `tool/action` in `channel`?" using the same engine as `/api/policy/evaluate`. With `readOnly: false`, an action no tool policy covers returns `confirm` for Slack users who have not always allowed it. |
 | POST   | `/internal/plugin/approvals`               | Save an action that policy marked `approval_required`, or with `confirm: true` one its requester must confirm. Returns `pending` with the approvers, or `no_approval_rule`. Identical pending requests return the same approval. |
 | POST   | `/internal/plugin/approvals/decision`      | Record a Slack button click. Applies the same approver, permission, and threshold checks as the dashboard, except that confirming your own action needs no role. `always: true` also stops asking. |
 | POST   | `/internal/plugin/approvals/claim`         | Hand out the next settled approval, at most once: `run`, `denied`, `expired`, `policy_denied`, or `unconfirmed`. |

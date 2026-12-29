@@ -63,8 +63,8 @@ node --test --test-name-pattern="<regex>" apps/control-plane/dist/tests/policy.t
 - Migrations are append-only. Add `apps/control-plane/migrations/NNN_*.sql`
   with the next number; do not rewrite an applied migration. For example,
   migration 013 adds the `memory_entries` and `skill_definitions` tables with
-  Postgres-native full-text search indexes and audit tracking; the next
-  migration (014) would add an adjacent feature without rewriting 013.
+  Postgres-native full-text search indexes and audit tracking; later changes
+  to them go in a new migration.
 - The dashboard stays vanilla JS, no external scripts or bundler. The
   strict same-origin CSP is non-negotiable.
 - No secrets, real Slack tokens, or production credentials in commits.
@@ -91,13 +91,14 @@ First bump the version everywhere it is pinned:
 - `install.sh` (`OPERANT_VERSION` and `OPERANT_REF` defaults)
 - `deploy/helm/operant/values.yaml` (`controlPlane.image.tag`) and
   `deploy/helm/operant/Chart.yaml` (`version` + `appVersion`)
+- the image tags in `README.md` and the version under "Upgrading" in `docs/setup.md`
 - the pinned `vX.Y.Z` install URL in `README.md`, `docs/setup.md`, and the
   `docker-compose.quickstart.yml` header comment
 
 Then cut the release:
 
 ```bash
-git cliff --tag vX.Y.Z --output CHANGELOG.md
+git cliff vPREVIOUS..HEAD --tag vX.Y.Z --prepend CHANGELOG.md
 git commit -am "chore(release): vX.Y.Z"
 git tag -a vX.Y.Z -m "vX.Y.Z"
 git push --follow-tags

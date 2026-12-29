@@ -4,6 +4,10 @@ This chart is a later-deployment target for one Operant trust boundary. It
 deploys the control plane and OpenClaw gateway in one `StatefulSet` pod so they
 can share `ReadWriteOnce` config/state volumes without requiring RWX storage.
 
+> **The chart runs the plain OpenClaw image, without the Operant plugin.** Connected
+> apps, confirmations, spending limits, scheduling from chat, and Operant memory and
+> skills do not work with it yet. Use Docker Compose if you need them.
+
 Use one release per company/workspace/trust boundary.
 The chart schema constrains `replicaCount` to `1`; run another release for
 another workspace instead of scaling one release horizontally.

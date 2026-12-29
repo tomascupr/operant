@@ -63,6 +63,13 @@ ensure_plugin "msteams" "openclaw-msteams-*.tgz" "OpenClaw Microsoft Teams plugi
 ensure_plugin "operant" "operant-openclaw-plugin-*.tgz" "Operant plugin is not installed; per-user policy and memory/skills tools will not be available in this gateway."
 prune_channel_test_harnesses
 
+# The generated config turns off OpenClaw's first-run ritual, but gateways started before
+# that still hold its instructions and keep asking people what to call the bot.
+bootstrap_file="$state_dir/workspace/BOOTSTRAP.md"
+if grep -qs "Birth Sequence" "$bootstrap_file"; then
+  rm -f "$bootstrap_file"
+fi
+
 # In Operant an approval covers one run, so drop OpenClaw's "Allow Always" choice. This
 # setting lives in OpenClaw's state, not in the generated config.
 openclaw approvals get --json | node -e '

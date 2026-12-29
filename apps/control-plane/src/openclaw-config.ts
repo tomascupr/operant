@@ -351,6 +351,9 @@ export function generateOpenClawConfig(input: OpenClawConfigInput): Record<strin
           primary: `${input.modelProvider}/${input.modelName}`,
         },
         sandbox: compileSandbox(input),
+        // OpenClaw's first-run files set up a personal assistant: whoever writes first is
+        // asked to name it, and one person's preferences would load for everyone.
+        skipBootstrap: true,
       },
     },
     // OpenClaw's default puts every direct message in one shared session, so one

@@ -186,6 +186,7 @@ test("generates Slack Socket Mode config with SecretRefs, policy, and safe gatew
   assert.equal(JSON.stringify(config.tools).includes("gh"), false);
   assert.equal(JSON.stringify(config.tools).includes("exec:shell"), false);
   assert.equal(config.meta.migrations.skillWorkshopPlugin, true);
+  assert.equal(config.agents.defaults.skipBootstrap, true);
   assert.equal(JSON.stringify(config).includes("xoxb-"), false);
   assert.equal(JSON.stringify(config).includes("xapp-"), false);
 });

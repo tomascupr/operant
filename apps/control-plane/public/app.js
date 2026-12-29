@@ -1495,7 +1495,7 @@ $("always-allowed").addEventListener("click", async (event) => {
   if (!button) return;
   try {
     await request(`/api/integrations/always-allowed/${encodeURIComponent(button.dataset.action)}`, { method: "DELETE" });
-    await loadPipedreamMarketplace($("pipedream-search-form").elements.q.value.trim());
+    renderAlwaysAllowed((await request("/api/integrations/always-allowed")).items ?? []);
   } catch (error) {
     toast(error.message);
   }

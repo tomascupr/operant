@@ -101,7 +101,7 @@ test("messages name actions and arguments in plain words without hiding or fakin
 
 test("a confirmation asks the requester where they asked and offers to always allow", async () => {
   const ticket = {
-    status: "pending" as const, approvalId: "a1", duplicate: false, expiresAt: "t", minApprovals: 1, cardSlackUserIds: [],
+    status: "pending" as const, approvalId: "a1", duplicate: false, expiresAt: "t", minApprovals: 1, cardSlackUserIds: ["U0ALICE"],
     approverSlackUserIds: ["U0ALICE"], approverTeamsUserIds: [], preview: {},
   };
   const card = buildApprovalCard(ticket, { ...request, confirm: true });

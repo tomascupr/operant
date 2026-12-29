@@ -1688,13 +1688,8 @@ async function handlePipedreamAppActions(context: RouteContext): Promise<void> {
   ]);
   const result = tools.flatMap((tool) => {
     const action = pipedreamActionFromToolName(appSlug, tool.name);
-    const decision = requireConfirmation(
-      evaluateToolOnly({ tool: `pipedream:${appSlug}`, action, platform: "slack", slackUserId: allowed.actorSlackUserId, userRoleNames: allowed.roles }, { toolPolicies }),
-      {
-        readOnly: tool.annotations?.readOnlyHint === true,
-        alwaysAllowed: alwaysAllowed.some((row) => row.action === `pipedream:${appSlug}:${action}`),
-      },
-    );
+    let decision = evaluateToolOnly({ tool: `pipedream:${appSlug}`, action, platform: "slack", slackUserId: allowed.actorSlackUserId, userRoleNames: allowed.roles }, { toolPolicies });
+    if (tool.annotations?.readOnlyHint !== true) decision = requireConfirmation(decision, `pipedream:${appSlug}:${action}`, alwaysAllowed);
     return decision.effect === "deny"
       ? []
       : [{
@@ -1815,7 +1810,7 @@ async function handleAlwaysAllowed(context: RouteContext): Promise<void> {
     sendJson(res, 200, { items: await listAlwaysAllowed(state.pool, workspace.id, allowed.actorSlackUserId) });
     return;
   }
-  const action = policyIdentifierSchema.parse(decodeURIComponent(url.pathname.replace("/api/integrations/always-allowed/", "")));
+  const action = policyIdentifierSchema.parse(decodePathComponent(url.pathname.replace("/api/integrations/always-allowed/", "")));
   const removed = await state.pool.query(
     "DELETE FROM always_allowed_actions WHERE workspace_id = $1 AND principal_id = $2 AND action = $3",
     [workspace.id, allowed.actorSlackUserId, action],
@@ -2455,8 +2450,8 @@ async function handlePluginApprovalRequest({ req, res, state }: RouteContext): P
   const principal = resolvePluginPrincipal(input.principalId);
   const user = principal ? await findChatUser(state.pool, workspace.company_id, principal) : null;
   const action = `pipedream:${input.app}:${input.action}`;
-  const policy = await loadPolicy(state.pool, workspace.id);
-  const requirement: ApprovalRequirement = input.confirm
+  const policy = input.confirm ? null : await loadPolicy(state.pool, workspace.id);
+  const requirement: ApprovalRequirement = !policy
     ? { matchedPolicyCount: 0, policyNames: [], approverSlackUserIds: [input.principalId], approverTeamsUserIds: [], minApprovals: 1, selfConfirm: true }
     : summarizeApprovalRequirement({ action, resource: input.app }, policy);
   const created = await createApproval(state.pool, {
@@ -2482,8 +2477,9 @@ async function handlePluginApprovalRequest({ req, res, state }: RouteContext): P
     approverTeamsUserIds: requirement.approverTeamsUserIds,
     minApprovals: requirement.minApprovals,
     // OpenClaw drops button clicks from anyone outside the DM allowlist, so only these
-    // approvers can use a card. The rest decide in the dashboard.
-    cardSlackUserIds: requirement.approverSlackUserIds.filter((id) => policy.allowedDmUserIds.includes(id)),
+    // approvers can use a card. The rest decide in the dashboard. A confirmation is shown
+    // where the person asked, so it needs no DM access.
+    cardSlackUserIds: requirement.approverSlackUserIds.filter((id) => !policy || policy.allowedDmUserIds.includes(id)),
   });
 }
 
@@ -3169,7 +3165,7 @@ async function handlePluginPolicyCheck({ req, res, state }: RouteContext): Promi
   // Teams has no buttons to confirm with yet.
   if (input.readOnly === false && principal?.platform === "slack") {
     const allowed = await listAlwaysAllowed(state.pool, workspace.id, principal.principalId);
-    decision = requireConfirmation(decision, { readOnly: false, alwaysAllowed: allowed.some((row) => row.action === `${input.tool}:${input.action}`) });
+    decision = requireConfirmation(decision, `${input.tool}:${input.action}`, allowed);
   }
   if (input.tool.startsWith("pipedream:")) {
     const app = input.tool.slice("pipedream:".length);

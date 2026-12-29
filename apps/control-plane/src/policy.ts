@@ -29,8 +29,8 @@ export function evaluateToolOnly(
 
 // Changes in someone's own connected apps need their word, unless an admin rule already
 // covers the action (it then has reasons) or they chose to always allow it.
-export function requireConfirmation(decision: PolicyDecision, input: { readOnly: boolean; alwaysAllowed: boolean }): PolicyDecision {
-  if (decision.effect !== "allow" || decision.reasons.length > 0 || input.readOnly || input.alwaysAllowed) return decision;
+export function requireConfirmation(decision: PolicyDecision, action: string, alwaysAllowed: Array<{ action: string }>): PolicyDecision {
+  if (decision.effect !== "allow" || decision.reasons.length > 0 || alwaysAllowed.some((row) => row.action === action)) return decision;
   return { effect: "confirm", reasons: ["This action changes something, so the person asking confirms it first."] };
 }
 

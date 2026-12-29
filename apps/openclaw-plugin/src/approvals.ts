@@ -67,9 +67,10 @@ function truncate(text: string, max: number, note: string): string {
 
 type CardRequest = Pick<ApprovalRequest, "principalId" | "app" | "action" | "confirm" | "origin">;
 
+const capitalize = (word: string) => word.charAt(0).toUpperCase() + word.slice(1);
+
 // "google_calendar", "update-event" -> "Update event in Google Calendar"
 export function describeAction(app: string, action: string): string {
-  const capitalize = (word: string) => word.charAt(0).toUpperCase() + word.slice(1);
   const appName = app.replace(/_v\d+$/, "").split("_").map(capitalize).join(" ");
   return action === "*" ? `Use ${appName}` : `${capitalize(action.replace(/[-_]/g, " "))} in ${appName}`;
 }
@@ -83,7 +84,7 @@ export function describeArguments(args: unknown): string {
     const shown = empty ? "(empty)"
       : typeof value === "boolean" ? (value ? "yes" : "no")
         : typeof value === "string" ? value : JSON.stringify(value, null, 2);
-    return `${name.charAt(0).toUpperCase()}${name.slice(1)}: ${shown.replace(/\r\n?|[\n\u2028\u2029]/g, "\n    ")}`;
+    return `${capitalize(name)}: ${shown.replace(/\r\n?|[\n\u2028\u2029]/g, "\n    ")}`;
   });
   return lines.join("\n") || "(no details)";
 }
@@ -117,7 +118,7 @@ export async function sendApprovalCards(
   // People ask in channels without being allowed to message the bot, and OpenClaw ignores
   // their clicks in a DM, so they confirm where they asked.
   const askedIn = request.confirm && request.origin?.channel === "slack" ? request.origin : null;
-  const recipients = request.confirm ? [request.principalId] : ticket.cardSlackUserIds;
+  const recipients = ticket.cardSlackUserIds;
   const results = await Promise.allSettled(
     recipients.map((id) => deps.send(askedIn ?? { channel: "slack", to: `user:${id}` }, card)),
   );
@@ -151,12 +152,8 @@ export async function handleApprovalClick(
   const result = await deps.operantClient
     .decideApproval({ approvalId, status, ...(always ? { always } : {}), slackUserId: ctx.senderId })
     .catch(() => null);
-  if (!result) {
-    await tell("Operant could not be reached, so nothing was decided. Try again.");
-    return { handled: true };
-  }
-  if (!result.ok) {
-    await tell(`Not recorded: ${result.error ?? "unknown error"}.`);
+  if (!result?.ok) {
+    await tell(result ? `Not recorded: ${result.error ?? "unknown error"}.` : "Operant could not be reached, so nothing was decided. Try again.");
     return { handled: true };
   }
   if (result.status === "approved") onApproved();

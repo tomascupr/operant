@@ -252,7 +252,7 @@ test("run_action asks the requester again when a confirmation is repeated, and s
         assert.equal(input.confirm, true);
         return {
           status: "pending", approvalId: "a1", duplicate: true, expiresAt: "t", preview: {}, minApprovals: 1,
-          approverSlackUserIds: ["U_alice"], approverTeamsUserIds: [], cardSlackUserIds: [],
+          approverSlackUserIds: ["U_alice"], approverTeamsUserIds: [], cardSlackUserIds: ["U_alice"],
         };
       },
     },

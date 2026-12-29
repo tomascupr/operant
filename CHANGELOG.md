@@ -3,6 +3,58 @@
 All notable changes to Operant are documented here.
 Format inspired by [Keep a Changelog](https://keepachangelog.com).
 
+## [0.7.0] - 2026-12-29
+
+### Added
+- run approved app actions once and report back (39d77c8)
+- upgrade the runtime to 2026.12.22 (dcdaffc)
+- stop new runs at a monthly budget (6708cf1)
+- default new workspaces to GPT-6.2 Sol (b44cc80)
+- let people schedule tasks from chat (1bb8965)
+- let people confirm changes in their own apps (c099553)
+
+
+### Changed
+- give approval decisions one shared path (e59e4a8)
+- give permissions, plugin auth and chat tasks one path each (60dedf2)
+- return private entries only when asked for (211264a)
+- keep confirmation rules in one place (a36fc1d)
+
+
+### Chore
+- bump version to 0.7.0 (cd4054a)
+
+
+### Documentation
+- bring the docs up to date for 0.7.0 (6faf2cc)
+
+
+### Fixed
+- deliver scheduled results to the chosen chat (17ec0f5)
+- let the agent find apps and send connect links (939b01f)
+- give each person their own direct-message session (8b47110)
+- leave Microsoft Teams out until its config is valid (a17aca5)
+- let any OpenClaw model provider work (2db8197)
+- stop scheduled jobs after a workspace wipe (906698e)
+- make commands wait for approval in OpenClaw (4262c8c)
+- offer only one-time command approvals (048706d)
+- skip the personal assistant onboarding (dcbf9fd)
+- keep private memories out of channel answers (aa3e1d9)
+- search apps at the current Connect address (1bc719e)
+- keep the approval card when a click is refused (b6013d6)
+- write approval messages in plain words (05e3477)
+- say when a request was already answered (ba4d5ec)
+- install plugins on a new stack (b754615)
+- support connected apps in the one-command install (17a6f96)
+
+
+### Other
+- Merge origin/main (v0.6.0) into feat/assistant-parity (7588299)
+
+
+### Tests
+- expect new channels to be open to everyone in them (1a40cf6)
+
 ## [0.6.0] - 2026-06-24
 
 ### Added

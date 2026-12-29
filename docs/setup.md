@@ -11,7 +11,7 @@ official GHCR images, generates a `.env` of fresh random secrets, and starts
 Postgres + the control plane + the OpenClaw gateway:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/tomascupr/operant/v0.6.0/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/tomascupr/operant/v0.7.0/install.sh | bash
 ```
 
 Everything lands in an `operant/` directory; the script prints the dashboard URL

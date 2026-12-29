@@ -30,7 +30,7 @@ session, policy decision, and tool call names the person who triggered it.
 the whole stack (Postgres + control plane + OpenClaw gateway):
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/tomascupr/operant/v0.6.0/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/tomascupr/operant/v0.7.0/install.sh | bash
 ```
 
 It writes a self-contained `operant/` directory and prints your dashboard URL

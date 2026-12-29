@@ -62,3 +62,16 @@ ensure_plugin "slack" "openclaw-slack-*.tgz" "OpenClaw Slack plugin is not insta
 ensure_plugin "msteams" "openclaw-msteams-*.tgz" "OpenClaw Microsoft Teams plugin is not installed; Teams channels will be unavailable (Slack-only stacks can ignore this)." "no"
 ensure_plugin "operant" "operant-openclaw-plugin-*.tgz" "Operant plugin is not installed; per-user policy and memory/skills tools will not be available in this gateway."
 prune_channel_test_harnesses
+
+# In Operant an approval covers one run, so drop OpenClaw's "Allow Always" choice. This
+# setting lives in OpenClaw's state, not in the generated config.
+openclaw approvals get --json | node -e '
+let source = "";
+process.stdin.on("data", (chunk) => { source += chunk; });
+process.stdin.on("end", () => {
+  const { file } = JSON.parse(source);
+  file.defaults = { ...file.defaults, allowAlways: false };
+  process.stdout.write(JSON.stringify(file));
+});
+' >/tmp/openclaw-approvals.json
+openclaw approvals set --file /tmp/openclaw-approvals.json >/dev/null

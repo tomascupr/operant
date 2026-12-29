@@ -30,7 +30,7 @@ session, policy decision, and tool call names the person who triggered it.
 the whole stack (Postgres + control plane + OpenClaw gateway):
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/tomascupr/operant/v0.7.0/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/tomascupr/operant/v0.7.1/install.sh | bash
 ```
 
 It writes a self-contained `operant/` directory and prints your dashboard URL
@@ -71,7 +71,7 @@ Official images are published to GHCR on every release:
 | `ghcr.io/tomascupr/operant/control-plane` | `linux/amd64`, `linux/arm64` |
 | `ghcr.io/tomascupr/operant/openclaw-gateway` | `linux/amd64`, `linux/arm64` |
 
-Tags track the release: `latest`, `0.7.0`, `0.7`. The control plane runs
+Tags track the release: `latest`, `0.7.1`, `0.7`. The control plane runs
 standalone against any Postgres — it migrates on boot:
 
 ```bash

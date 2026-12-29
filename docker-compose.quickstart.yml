@@ -3,7 +3,7 @@
 # official GHCR images. `install.sh` writes the .env this expects and fetches
 # the one bind-mounted file (operant-secret-resolver.mjs) alongside it.
 #
-#   curl -fsSL https://raw.githubusercontent.com/tomascupr/operant/v0.7.0/install.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/tomascupr/operant/v0.7.1/install.sh | bash
 #
 # For the full from-source workflow (dev, sandbox overlay, live acceptance) use
 # docker-compose.yml instead.

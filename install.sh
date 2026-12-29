@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Operant one-command installer.
 #
-#   curl -fsSL https://raw.githubusercontent.com/tomascupr/operant/v0.7.0/install.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/tomascupr/operant/v0.7.1/install.sh | bash
 #
 # Pulls the official GHCR images, generates a .env with fresh random secrets
 # (no "change-me" footguns), and boots Postgres + the control plane + the
@@ -10,16 +10,16 @@
 #
 # Knobs (all optional, via environment):
 #   OPERANT_DIR        target directory                 (default ./operant)
-#   OPERANT_VERSION    image tag to pull                (default 0.7.0)
-#   OPERANT_REF        git ref to fetch files from      (default v0.7.0)
+#   OPERANT_VERSION    image tag to pull                (default 0.7.1)
+#   OPERANT_REF        git ref to fetch files from      (default v0.7.1)
 #   OPERANT_HTTP_PORT  host port for the dashboard      (default 8080)
 #   OPERANT_NO_START   set to 1 to write files but not `docker compose up`
 #   OPERANT_SRC_DIR    copy files from a local checkout instead of curl
 set -euo pipefail
 
 OPERANT_DIR="${OPERANT_DIR:-operant}"
-OPERANT_VERSION="${OPERANT_VERSION:-0.7.0}"
-OPERANT_REF="${OPERANT_REF:-v0.7.0}"
+OPERANT_VERSION="${OPERANT_VERSION:-0.7.1}"
+OPERANT_REF="${OPERANT_REF:-v0.7.1}"
 OPERANT_HTTP_PORT="${OPERANT_HTTP_PORT:-8080}"
 OPERANT_NO_START="${OPERANT_NO_START:-0}"
 OPERANT_SRC_DIR="${OPERANT_SRC_DIR:-}"

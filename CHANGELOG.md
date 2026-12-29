@@ -3,6 +3,16 @@
 All notable changes to Operant are documented here.
 Format inspired by [Keep a Changelog](https://keepachangelog.com).
 
+## [0.7.1] - 2026-12-29
+
+### CI
+- publish the OpenClaw gateway image for ARM too (cded0d0)
+
+
+### Fixed
+- stop plugin installs cleanly when the gateway stops (c300231)
+- do not start a gateway without its required plugins (b30de57)
+
 ## [0.7.0] - 2026-12-29
 
 ### Added

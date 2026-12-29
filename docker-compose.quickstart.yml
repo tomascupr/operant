@@ -66,6 +66,8 @@ services:
   openclaw-gateway:
     image: ghcr.io/tomascupr/operant/openclaw-gateway:${OPERANT_VERSION:-latest}
     pull_policy: missing
+    # An interrupted plugin install can need about 20 seconds to stop cleanly.
+    stop_grace_period: 60s
     environment:
       OPENCLAW_CONFIG_PATH: /operant/openclaw/openclaw.json
       OPENCLAW_CONFIG_READONLY: "1"
@@ -94,7 +96,11 @@ services:
       - |
         mkdir -p /home/node/.openclaw/agents/main/sessions
         chmod 700 /home/node/.openclaw
-        operant-ensure-channel-plugins
+        # A stop must reach a running plugin install, or OpenClaw's install lock
+        # stays behind and blocks the next start for five minutes.
+        trap 'trap "" TERM; kill -TERM 0; wait; exit 143' TERM
+        operant-ensure-channel-plugins & wait $$!
+        trap - TERM
         exec openclaw gateway run --allow-unconfigured --port 18789 --bind lan --auth token
 
 volumes:

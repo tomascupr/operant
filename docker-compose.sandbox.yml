@@ -29,7 +29,11 @@ services:
       - |
         mkdir -p /home/node/.openclaw/agents/main/sessions
         chmod 700 /home/node/.openclaw
-        operant-ensure-channel-plugins
+        # A stop must reach a running plugin install, or OpenClaw's install lock
+        # stays behind and blocks the next start for five minutes.
+        trap 'trap "" TERM; kill -TERM 0; wait; exit 143' TERM
+        operant-ensure-channel-plugins & wait $$!
+        trap - TERM
         if ! docker image inspect openclaw-sandbox:bookworm-slim >/dev/null 2>&1; then
           docker build -t openclaw-sandbox:bookworm-slim -f /usr/local/share/operant/openclaw/Dockerfile.sandbox-runtime /usr/local/share/operant/openclaw
         fi

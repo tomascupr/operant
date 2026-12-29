@@ -1,6 +1,9 @@
 #!/bin/sh
 set -eu
 
+# When the container stops, let the running openclaw command release its install lock first.
+trap 'exit 143' TERM
+
 state_dir=${OPENCLAW_STATE_DIR:-"$HOME/.openclaw"}
 package_dir=${OPERANT_PLUGIN_PACKAGE_DIR:-/usr/local/share/operant/openclaw/plugins}
 

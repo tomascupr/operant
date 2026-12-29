@@ -72,6 +72,7 @@ test("untrusted arguments stay literal and cannot add controls to the approval c
   }, request);
   const payload = renderChatPayload("slack", card);
   assert.match(payload.text, /Needs 2 approvals/);
+  assert.doesNotMatch(payload.text, /[*_~`]/);
   assert.doesNotMatch(payload.text, /slack_buttons|channel/);
   const [section, literal, actions] = payload.channelData!.slack.blocks as Array<Record<string, any>>;
   assert.equal(section!.text.text, payload.text);
@@ -92,11 +93,11 @@ async function click(result: ApprovalDecisionResult | Error) {
         return result;
       },
     } as unknown as OperantClient,
+    send: async (origin, { text }) => void seen.replies.push(`${origin.to}|${text}`),
   }, {
     senderId: "U_bob",
     interaction: { payload: "approved:a1" },
     respond: {
-      reply: async ({ text }) => void seen.replies.push(text),
       editMessage: async ({ text }) => void seen.edits.push(text),
     },
   }, () => { seen.ran += 1; });
@@ -113,7 +114,7 @@ test("a click decides as the Slack user who clicked and starts the run", async (
 test("a click that settles nothing keeps the buttons or shows progress", async () => {
   const refused = await click({ ok: false, error: "Approval decision requires a configured approver" });
   assert.equal(refused.edits.length + refused.ran, 0);
-  assert.match(refused.replies[0]!, /configured approver/);
+  assert.match(refused.replies[0]!, /^user:U_bob\|.*configured approver/);
   const partial = await click({ ok: true, status: "pending", action: "x", approvalDecision: { approvalsReceived: 1, minApprovals: 2 } });
   assert.match(partial.edits[0]!, /1 of 2/);
   assert.equal(partial.ran, 0);

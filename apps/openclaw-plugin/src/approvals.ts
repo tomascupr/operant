@@ -64,7 +64,8 @@ export function buildApprovalCard(ticket: ApprovalTicket, request: { principalId
   const preview = truncate(JSON.stringify(ticket.preview, null, 2), MAX_PREVIEW_CHARS, "[cut short: open the Operant dashboard to see all of it]");
   const needed = ticket.minApprovals > 1 ? ` Needs ${ticket.minApprovals} approvals.` : "";
   return {
-    text: `*Approval needed:* ${request.toolName}\nAsked by ${mention(request.principalId)}, and will run with their connected account.${needed}`,
+    // No bold: OpenClaw reads this text as Markdown, and if that changes it, repeats it below the card.
+    text: `Approval needed: ${request.toolName}\nAsked by ${mention(request.principalId)}, and will run with their connected account.${needed}`,
     literal: preview,
     approvalId: ticket.approvalId,
   };
@@ -95,27 +96,28 @@ interface SlackInteraction {
   senderId: string;
   interaction: { payload: string };
   respond: {
-    reply(message: { text: string }): Promise<void>;
     editMessage(message: { text: string; blocks: unknown[] }): Promise<void>;
   };
 }
 
 export async function handleApprovalClick(
-  deps: Pick<ApprovalDependencies, "operantClient">,
+  deps: Pick<ApprovalDependencies, "operantClient" | "send">,
   ctx: SlackInteraction,
   onApproved: () => void,
 ): Promise<{ handled: true }> {
   const [status, approvalId] = ctx.interaction.payload.split(":");
   if ((status !== "approved" && status !== "denied") || !approvalId) return { handled: true };
+  // Slack replaces the card with whatever OpenClaw's respond.reply says, which would lose the buttons.
+  const tell = (text: string) => deps.send({ channel: "slack", to: `user:${ctx.senderId}` }, { text });
   const result = await deps.operantClient
     .decideApproval({ approvalId, status, slackUserId: ctx.senderId })
     .catch(() => null);
   if (!result) {
-    await ctx.respond.reply({ text: "Operant could not be reached, so nothing was decided. Try again." });
+    await tell("Operant could not be reached, so nothing was decided. Try again.");
     return { handled: true };
   }
   if (!result.ok) {
-    await ctx.respond.reply({ text: `Not recorded: ${result.error ?? "unknown error"}.` });
+    await tell(`Not recorded: ${result.error ?? "unknown error"}.`);
     return { handled: true };
   }
   if (result.status === "approved") onApproved();

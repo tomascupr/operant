@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 // Runs the gateway start command from each Compose file against a stand-in `openclaw`
-// and checks what a container stop does to a plugin install that is still running.
+// and checks that stops and failed starts neither strand a plugin install nor disturb a live one.
 
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
@@ -27,6 +27,7 @@ const installed = () => fs.readdirSync(state).filter((name) => name.startsWith("
 if (args[0] === "plugins" && args[1] === "list") {
   console.log(JSON.stringify({ plugins: installed().map((name) => ({ id: name.slice(7), version: "1.0.0" })) }));
 } else if (args[0] === "plugins" && args[1] === "install") {
+  if (process.env.TEST_INSTALL_MS === "fail") { log("install failed"); process.exit(1); }
   let held = false;
   const release = () => { if (held) fs.rmSync(lock); };
   process.on("SIGTERM", () => setTimeout(() => { release(); log("install stopped"); process.exit(143); }, 700));
@@ -92,7 +93,10 @@ async function createHarness(command) {
           TEST_INSTALL_MS: String(installMs)
         }
       });
-      const exited = new Promise((resolve) => child.once("exit", (code) => resolve(code)));
+      const exited = Promise.race([
+        new Promise((resolve) => child.once("exit", (code) => resolve(code))),
+        delay(10_000, "still running after 10s", { ref: false })
+      ]);
       const log = async () => (existsSync(logFile) ? await readFile(logFile, "utf8") : "");
       running.push(child);
       return {
@@ -159,6 +163,15 @@ async function liveInstallIsProtected(harness) {
   assert(!(await live.log()).includes("install stopped"), "stopping another start interrupted the live install");
 }
 
+async function failedInstallStartsNoGateway(harness) {
+  const live = harness.start("live", 1_500);
+  await live.waitFor("install started");
+  const other = harness.start("other", "fail");
+  assert.equal(await other.exited, 1);
+  assert(!(await other.log()).includes("gateway started"), "a gateway started without its plugins");
+  await live.waitFor("gateway started");
+}
+
 async function gatewayReceivesStop(harness) {
   const gateway = harness.start("gateway", 10);
   await gateway.waitFor("gateway started");
@@ -170,7 +183,7 @@ async function gatewayReceivesStop(harness) {
 
 const results = await Promise.allSettled(
   composeFiles.flatMap((file) =>
-    [stopDuringInstall, liveInstallIsProtected, gatewayReceivesStop].map(async (check) => {
+    [stopDuringInstall, liveInstallIsProtected, failedInstallStartsNoGateway, gatewayReceivesStop].map(async (check) => {
       const source = await readFile(path.join(repoRoot, file), "utf8");
       if (!file.includes("sandbox")) assert.match(source, /^    stop_grace_period: 60s$/m, `${file}: stop_grace_period`);
       try {

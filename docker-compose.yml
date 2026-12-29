@@ -112,7 +112,9 @@ services:
         # A stop must reach a running plugin install, or OpenClaw's install lock
         # stays behind and blocks the next start for five minutes.
         trap 'trap "" TERM; kill -TERM 0; wait; exit 143' TERM
-        operant-ensure-channel-plugins & wait $$!
+        # Never start a gateway without its plugins: it could disturb a live one that
+        # is still installing them into the same state volume.
+        operant-ensure-channel-plugins & wait $$! || exit 1
         trap - TERM
         exec openclaw gateway run --allow-unconfigured --port 18789 --bind lan --auth token
 

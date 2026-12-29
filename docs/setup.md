@@ -22,6 +22,16 @@ that directory (`docker compose down` stops it). To upgrade, see
 the from-source path below when you need the sandbox overlay or the
 live-acceptance tooling.
 
+The gateway installs its plugins on its first start, which takes a minute or two.
+You can change `.env` and run `docker compose up -d` during that time: the
+install stops cleanly and starts again, though the stop itself can take up to a
+minute. If the gateway is killed instead (a crash, a power cut, `docker kill`, or
+`docker rm -f`), its next start can wait about five minutes for OpenClaw's install
+lock to expire. Leave it running; it continues by itself. Do not delete the lock,
+because it may belong to an install that is still running. If a required plugin
+cannot be installed, the gateway container stops. Check
+`docker compose logs openclaw-gateway`, then run `docker compose up -d` again.
+
 ## Local Stack
 
 ```bash
